@@ -87,6 +87,8 @@ Checks: `ruff check`, `ruff format --check`, `mypy --strict src`, `pytest`.
 - **JSON Lines** needs two or more objects, each starting on a new line. Lines of bare values are more
   likely to be plain text. This departs from the prompt's parsing rule, because MCP tools built with
   the Python SDK send lists this way.
+- **A switch needs a model that can read the baseline.** Below 80% correct with compact JSON the
+  advice is `unverified`. The 80% is a judgement, not a measured threshold.
 - **The gate's pass rule did not change** when the interval was added. Failing only on proven drops
   could let a real drop through when there are few questions.
 - **The gate's interval is unpaired.** A changed tool returns different data, so the two runs can have

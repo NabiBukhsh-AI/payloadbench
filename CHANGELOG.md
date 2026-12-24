@@ -22,6 +22,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Fixed
 
 - After a failed request, no further paid requests are started.
+- `evaluate` no longer advises a switch when the model answers less than 80% of the questions
+  correctly with compact JSON.
 
 ## [0.1.0] - 2026-12-24
 

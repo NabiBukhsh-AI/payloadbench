@@ -31,6 +31,12 @@ sys.exit(3)
 """
 
 
+@pytest.fixture(autouse=True)
+def patient(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These clients hang up at once, and a busy machine can need seconds to start the server."""
+    monkeypatch.setattr("payloadbench.proxy._GRACE", 60)
+
+
 def line(**message: Any) -> bytes:
     return json.dumps({"jsonrpc": "2.0", **message}).encode()
 

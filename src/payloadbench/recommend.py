@@ -17,6 +17,9 @@ from payloadbench.models import (
     VariantReport,
 )
 
+MIN_BASELINE_ACCURACY = 0.8
+"""Below this, a model reads compact JSON too badly for a comparison with it to prove anything."""
+
 
 def candidates(tool: ToolReport, min_saving: float) -> list[VariantReport]:
     """Variants that fit every call and save enough tokens to matter, cheapest first."""
@@ -39,14 +42,16 @@ def recommend(tool: ToolReport, *, min_saving: float, accuracy_margin: float) ->
             reason="Every recorded call returned plain text, so there is no format to compare.",
         )
     cheaper = candidates(tool, min_saving)
+    unreadable = _unreadable_baseline(tool)
     unproven: tuple[VariantReport, str] | None = None
     rejected: tuple[VariantReport, str] | None = None
     for variant in cheaper:
         accuracy = variant.accuracy
-        if accuracy and accuracy.enough_data and accuracy.low >= -accuracy_margin:
+        good = accuracy and accuracy.enough_data and accuracy.low >= -accuracy_margin
+        if good and not unreadable:
             reason = f"{_saving(tool, variant)} and {_accuracy(variant)}{_losses(variant)}."
             return Recommendation(status="switch", variant=variant.name, reason=reason)
-        doubt = _missing_evidence(variant, accuracy_margin)
+        doubt = unreadable if good else _missing_evidence(variant, accuracy_margin)
         if doubt:
             unproven = unproven or (variant, doubt)
         else:
@@ -135,6 +140,18 @@ def _missing_evidence(variant: VariantReport, margin: float) -> str | None:
             f"out a drop above {-accuracy.low * 100:.1f} points, and {needed} are needed"
         )
     return None
+
+
+def _unreadable_baseline(tool: ToolReport) -> str | None:
+    """Two formats that are both misread look equally good, so say when that is the case."""
+    baseline = tool.variant(BASELINE)
+    accuracy = baseline.accuracy if baseline else None
+    if accuracy is None or accuracy.rate >= MIN_BASELINE_ACCURACY:
+        return None
+    return (
+        f"the model answered only {accuracy.rate:.1%} of the questions correctly even with compact "
+        f"JSON. Below {MIN_BASELINE_ACCURACY:.0%}, similar accuracy proves nothing"
+    )
 
 
 def _losses(variant: VariantReport) -> str:

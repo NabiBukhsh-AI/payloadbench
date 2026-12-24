@@ -179,10 +179,12 @@ for line in sys.stdin:
     print(json.dumps({"id": json.loads(line)["id"], "result": {"content": content}}), flush=True)
 sys.exit(4)
 """
-    # A real process, because the proxy works on the real standard streams.
+    # A real process, because the proxy works on the real standard streams. It waits longer than
+    # usual for the server, which a busy machine can need seconds to start.
+    patient = "import payloadbench.proxy as p; p._GRACE = 50; import payloadbench.__main__"
     done = subprocess.run(
         [
-            *(sys.executable, "-m", "payloadbench", "proxy", "--out", "t.jsonl", "--"),
+            *(sys.executable, "-c", patient, "proxy", "--out", "t.jsonl", "--"),
             *(sys.executable, "-c", server, "--out", "for the server"),
         ],
         input=b'{"id":1,"method":"tools/call","params":{"name":"a"}}\n',

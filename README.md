@@ -194,7 +194,10 @@ Replies cached by version 0.1 have no timing. Delete `.payloadbench/cache` to me
 | --- | --- |
 | `SWITCH` | The cheapest variant that saves at least 5% of tokens and whose lower accuracy bound is no worse than -5 points. |
 | `KEEP` | Nothing qualifies. Send compact JSON. |
-| `UNVERIFIED` | Something is cheaper, but its accuracy was not tested or there is too little data. This is not advice to switch. |
+| `UNVERIFIED` | Something is cheaper, but its accuracy was not tested, there is too little data, or the model misreads compact JSON too. This is not advice to switch. |
+
+Accuracy is relative to compact JSON, so the model must also answer at least 80% of the questions
+correctly with compact JSON. Otherwise two formats it cannot read would look equally good.
 
 A tool needs at least 5 calls and 20 questions. With the default margin of 5 points, a variant that
 loses no question needs 60.
