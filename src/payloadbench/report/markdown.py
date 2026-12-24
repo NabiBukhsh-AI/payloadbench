@@ -54,7 +54,9 @@ def _tool(tool: ToolReport) -> list[str]:
                 if variant.name == BASELINE:
                     row[-1] = "baseline"
         rows.append([*row, words.variant_note(tool, variant)])
-    return [*lines, *_table([*columns, "Note"], rows)]
+    lines += _table([*columns, "Note"], rows)
+    speed = [[v.name, *words.speed_cells(v.usage)] for v in tool.variants if v.usage]
+    return [*lines, *_table(["Variant", *words.SPEED_COLUMNS], speed)] if speed else lines
 
 
 def render_markdown(report: Report) -> str:

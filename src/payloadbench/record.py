@@ -56,6 +56,17 @@ def record(
     ``server`` is a command to start, or the URL of a running server. Nothing else is ever
     called, because tools can have side effects.
     """
+    return asyncio.run(record_async(server, calls, env=env, timeout=timeout))
+
+
+async def record_async(
+    server: str,
+    calls: Sequence[PlannedCall],
+    *,
+    env: Mapping[str, str] | None = None,
+    timeout: float = 60,
+) -> list[ToolCall]:
+    """Like :func:`record`, for programs that already run an event loop."""
     try:
         from mcp import Client, StdioServerParameters
     except ImportError as exc:
@@ -68,8 +79,8 @@ def record(
             raise RecordError("the server command is empty")
         target = StdioServerParameters(command=command[0], args=command[1:], env=dict(env or {}))
 
-    async def run() -> list[ToolCall]:
-        recorded = []
+    recorded = []
+    try:
         async with Client(target, read_timeout_seconds=timeout) as client:
             for call in calls:
                 result = await client.call_tool(call.tool, call.arguments)
@@ -79,9 +90,6 @@ def record(
                     raise RecordError(f"tool {call.tool!r} returned an error: {output[:300]}")
                 recorded.append(ToolCall(tool=call.tool, output=output))
         return recorded
-
-    try:
-        return asyncio.run(run())
     except BaseExceptionGroup as group:
         cause = _first(group)
         if isinstance(cause, RecordError):
@@ -102,8 +110,12 @@ def _first(error: BaseException) -> BaseException:
 
 
 def _output(result: Any) -> str:
-    """The text blocks a client shows the model, or the structured result if there are none."""
     texts = [block.text for block in result.content if block.type == "text"]
-    if not texts and result.structured_content is not None:
-        return dumps(result.structured_content)
+    return shown_text(texts, result.structured_content)
+
+
+def shown_text(texts: Sequence[str], structured: Any) -> str:
+    """The text blocks a client shows the model, or the structured result if there are none."""
+    if not texts and structured is not None:
+        return dumps(structured)
     return "\n".join(texts)

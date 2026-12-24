@@ -16,10 +16,12 @@ from payloadbench.errors import BudgetError, ProviderError
 from payloadbench.evaluate import Item, ReplyCache, add_accuracy, ask, plan, unique_prompts
 from payloadbench.formats import load_formats
 from payloadbench.measure import measure
-from payloadbench.models import EvaluationInfo, Report, ToolCall
+from payloadbench.models import EvaluationInfo, Reply, Report, ToolCall
 from payloadbench.providers.fake import FakeProvider
 from payloadbench.providers.openai import MAX_RETRIES, OpenAICompatibleProvider
 from payloadbench.recommend import apply_recommendations
+from payloadbench.report.markdown import render_markdown
+from payloadbench.report.terminal import render_terminal
 
 FORMATS = load_formats()
 Make = Callable[[str, Any], ToolCall]
@@ -50,7 +52,7 @@ def prepare(
     return report, items
 
 
-def finish(report: Report, items: list[Item], replies: dict[str, str], tokenizer: Any) -> Report:
+def finish(report: Report, items: list[Item], replies: dict[str, Reply], tokenizer: Any) -> Report:
     info = EvaluationInfo(model="chars-model", seed=0, calls_per_tool=15, questions_per_call=4)
     graded = add_accuracy(report, items, replies, info=info, tokenizer=tokenizer)
     return apply_recommendations(graded, min_saving=0.05, accuracy_margin=0.05)
@@ -114,6 +116,42 @@ def test_cheapest_format_is_rejected_when_the_model_misreads_it(
     assert (csv.accuracy.correct, csv.accuracy.difference) == (0, -1)
 
 
+def test_speed_is_reported_per_variant(call: Make, tokenizer: Any, tmp_path: Path) -> None:
+    report, items = prepare(flat_calls(call), tokenizer)
+
+    def model(prompt: str) -> Reply:
+        slow = "\nid,title,stock\n" in prompt
+        cached = None if slow else 100
+        return Reply(
+            text="?",
+            seconds=2 if slow else 1,
+            input_tokens=300,
+            cached_tokens=cached,
+            output_tokens=5,
+        )
+
+    prompts = unique_prompts(items)
+    replies = ask(prompts, FakeProvider(model), ReplyCache(tmp_path), max_requests=500)
+    done = finish(report, items, replies, tokenizer)
+    usage = {v.name: v.usage for v in done.tools[0].variants}
+    assert usage["json-pretty"] is None  # not tested
+    assert usage["json"]
+    assert usage["json"].model_dump() == {
+        "requests": 60,
+        "median_seconds": 1,
+        "p95_seconds": 1,
+        "input_tokens": 300,
+        "cached_tokens": 100,
+        "output_tokens": 5,
+    }
+    assert "| csv | 2.00 | 2.00 | 300 | - | 5 |" in render_markdown(done)
+    terminal = render_terminal(done)
+    assert "small differences are noise" in " ".join(terminal.split())
+    assert re.search(r"csv +2\.00 +2\.00 +300 +- +5\n", terminal)
+    untimed = finish(report, items, {p: Reply(text="?") for p in prompts}, tokenizer)
+    assert "Median s" not in render_markdown(untimed) + render_terminal(untimed)
+
+
 def test_warnings(call: Make, tokenizer: Any) -> None:
     report, items = prepare([call("t", [1, 2])], tokenizer)
     info = EvaluationInfo(model="other", seed=0, calls_per_tool=1, questions_per_call=1)
@@ -135,7 +173,9 @@ def test_interrupted_run_resumes_from_the_cache(tmp_path: Path) -> None:
         ask(prompts, first, ReplyCache(tmp_path), max_requests=10, concurrency=1)
     second = FakeProvider(str.upper)
     replies = ask(prompts, second, ReplyCache(tmp_path), max_requests=10, concurrency=1)
-    assert replies == {prompt: prompt.upper() for prompt in prompts}
+    assert {prompt: reply.text for prompt, reply in replies.items()} == {
+        prompt: prompt.upper() for prompt in prompts
+    }
     assert set(second.prompts) == set(prompts) - (set(first.prompts) - {"p6"})
     assert len(second.prompts) < 10
     third = FakeProvider(str.upper)
@@ -146,10 +186,13 @@ def test_interrupted_run_resumes_from_the_cache(tmp_path: Path) -> None:
 def test_cache_depends_on_the_model_and_survives_damage(tmp_path: Path) -> None:
     cache = ReplyCache(tmp_path)
     one, other = FakeProvider(str.upper, "one"), FakeProvider(str.upper, "other")
-    cache.put(one, "p", "P")
-    assert cache.get(one, "p") == "P"
+    reply = Reply(text="P", seconds=1.5, input_tokens=9, cached_tokens=0)
+    cache.put(one, "p", reply)
+    assert cache.get(one, "p") == reply
     assert cache.get(other, "p") is None
     for path in tmp_path.glob("*.json"):
+        path.write_text('{"reply":"from version 0.1"}', encoding="utf-8")
+        assert cache.get(one, "p") == Reply(text="from version 0.1")
         path.write_text('{"reply":', encoding="utf-8")
     assert cache.get(one, "p") is None
 
@@ -190,7 +233,7 @@ class Server:
 
 def test_request_has_only_model_and_messages_by_default() -> None:
     server = Server(completion("4"), completion("5"), params={"temperature": 0})
-    assert server.provider.complete("2+2?") == "4"
+    assert server.provider.complete("2+2?").text == "4"
     request = server.requests[0]
     assert str(request.url) == "http://test/v1/chat/completions"
     assert request.headers["Authorization"] == "Bearer sk-secret"
@@ -200,9 +243,28 @@ def test_request_has_only_model_and_messages_by_default() -> None:
         "messages": [{"role": "user", "content": "2+2?"}],
     }
     plain = Server(completion(None), api_key=None)
-    assert plain.provider.complete("x") == ""
+    assert plain.provider.complete("x").text == ""
     assert "Authorization" not in plain.requests[0].headers
     assert set(json.loads(plain.requests[0].content)) == {"model", "messages"}
+
+
+def test_reported_usage() -> None:
+    def reply(usage: Any) -> httpx.Response:
+        choices = [{"message": {"content": "4"}}]
+        return httpx.Response(200, json={"choices": choices, "usage": usage})
+
+    full = {
+        "prompt_tokens": 9,
+        "completion_tokens": 2,
+        "prompt_tokens_details": {"cached_tokens": 8},
+    }
+    server = Server(
+        reply(full), reply({**full, "prompt_tokens_details": None}), reply(None), completion("4")
+    )
+    got = [server.provider.complete("x") for _ in range(4)]
+    counts = [(r.input_tokens, r.cached_tokens, r.output_tokens) for r in got]
+    assert counts == [(9, 8, 2), (9, None, 2), (None, None, None), (None, None, None)]
+    assert all(r.seconds is not None and 0 <= r.seconds < 5 for r in got)
 
 
 def test_retries_honour_retry_after() -> None:
@@ -214,7 +276,7 @@ def test_retries_honour_retry_after() -> None:
         httpx.Response(500, headers={"Retry-After": "soon"}),
         completion("ok"),
     )
-    assert server.provider.complete("x") == "ok"
+    assert server.provider.complete("x").text == "ok"
     assert server.waits[0] == 7
     assert 50 < server.waits[1] <= 60
     assert 2 <= server.waits[2] <= 4
@@ -238,7 +300,7 @@ def test_each_retry_is_reported_without_leaking_the_key(caplog: pytest.LogCaptur
         httpx.ReadTimeout("timed out"),
         completion("ok"),
     )
-    assert server.provider.complete("x") == "ok"
+    assert server.provider.complete("x").text == "ok"
     first, second = caplog.messages
     assert first == "HTTP 429: slow down, [API key]. Retry 1 of 4 in 7 s"
     assert second.startswith("ReadTimeout: timed out. Retry 2 of 4 in ")

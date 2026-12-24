@@ -28,6 +28,7 @@ Tests must not use the network or an API key. Use `FakeProvider` for model repli
   every random choice takes a seed.
 - Library code raises exceptions from `errors.py`. Only `cli.py` turns them into messages and exit
   codes.
+- `aio.py` holds the async versions. `proxy.py` must never let a recording problem disturb the traffic.
 - `Source`, `Format`, `Tokenizer` and `Provider` are small protocols. The registry for each is in the
   `__init__.py` of its package.
 

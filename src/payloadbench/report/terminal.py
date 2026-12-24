@@ -59,6 +59,14 @@ def _accuracy_table(variants: list[VariantReport]) -> Table:
     return table
 
 
+def _speed_table(variants: list[VariantReport]) -> Table:
+    table = _table("Variant", *words.SPEED_COLUMNS)
+    for variant in variants:
+        if variant.usage:
+            table.add_row(Text(variant.name), *words.speed_cells(variant.usage))
+    return table
+
+
 def _console() -> Console:
     """Rendering to a string keeps this module free of side effects."""
     return Console(file=io.StringIO(), width=100, record=True, force_terminal=False)
@@ -95,6 +103,8 @@ def render_terminal(report: Report) -> str:
         tested = [variant for variant in tool.variants if variant.accuracy]
         if tested:
             console.print(_accuracy_table(tested))
+        if any(variant.usage for variant in tool.variants):
+            console.print(_speed_table(tool.variants))
         if advice := words.advice(tool):
             console.print(Text(advice))
     overall = report.overall

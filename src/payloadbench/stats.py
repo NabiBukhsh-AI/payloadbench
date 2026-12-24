@@ -43,13 +43,45 @@ def compare(calls: Sequence[Sequence[tuple[bool, bool]]], *, seed: int) -> Accur
         high=high,
         losses=losses,
         enough_data=len(calls) >= MIN_CALLS and questions >= MIN_QUESTIONS,
+        by_call=[(sum(v for _, v in call), len(call)) for call in calls],
     )
 
 
+def compare_runs(
+    before: Sequence[tuple[int, int]], after: Sequence[tuple[int, int]], *, seed: int
+) -> tuple[float, float]:
+    """The 95% interval of the change in accuracy between two separate runs.
+
+    Each run is one ``(correct, questions)`` pair per call. The runs may have used different
+    questions, so they are resampled independently instead of paired.
+    """
+    rng = random.Random(seed)
+    low, high = _middle([_mean(after, rng) - _mean(before, rng) for _ in range(RESAMPLES)])
+    # The rule of three again, for each run whose answers were all right or all wrong.
+    for run, sign in ((after, 1), (before, -1)):
+        correct, questions = (sum(column) for column in zip(*run, strict=True))
+        unseen = 3 / questions
+        if correct == questions:
+            low, high = (low - unseen, high) if sign > 0 else (low, high + unseen)
+        elif not correct:
+            low, high = (low, high + unseen) if sign > 0 else (low - unseen, high)
+    return max(-1.0, low), min(1.0, high)
+
+
 def _bootstrap(totals: Sequence[tuple[int, int]], rng: random.Random) -> tuple[float, float]:
-    means = []
-    for _ in range(RESAMPLES):
-        sample = rng.choices(totals, k=len(totals))
-        means.append(sum(d for d, _ in sample) / sum(n for _, n in sample))
-    means.sort()
-    return means[math.ceil(0.025 * RESAMPLES) - 1], means[math.ceil(0.975 * RESAMPLES) - 1]
+    return _middle([_mean(totals, rng) for _ in range(RESAMPLES)])
+
+
+def _mean(totals: Sequence[tuple[int, int]], rng: random.Random) -> float:
+    """The mean per question over one resample of whole calls."""
+    sample = rng.choices(totals, k=len(totals))
+    return sum(value for value, _ in sample) / sum(n for _, n in sample)
+
+
+def _middle(values: list[float]) -> tuple[float, float]:
+    """The bounds of the middle 95%."""
+    values.sort()
+    return (
+        values[math.ceil(0.025 * len(values)) - 1],
+        values[math.ceil(0.975 * len(values)) - 1],
+    )

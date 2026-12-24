@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import re
 import runpy
+import subprocess
 import sys
 from pathlib import Path
 
@@ -170,6 +171,32 @@ def test_gate_exit_codes(run, small: str) -> None:  # type: ignore[no-untyped-de
     assert run("gate", "base.json", "--baseline", "base.json").code == 0  # a saved report
 
 
+def test_proxy_command(tmp_path: Path) -> None:
+    server = """
+import json, sys
+for line in sys.stdin:
+    content = [{"type": "text", "text": "--out"}]
+    print(json.dumps({"id": json.loads(line)["id"], "result": {"content": content}}), flush=True)
+sys.exit(4)
+"""
+    # A real process, because the proxy works on the real standard streams.
+    done = subprocess.run(
+        [
+            *(sys.executable, "-m", "payloadbench", "proxy", "--out", "t.jsonl", "--"),
+            *(sys.executable, "-c", server, "--out", "for the server"),
+        ],
+        input=b'{"id":1,"method":"tools/call","params":{"name":"a"}}\n',
+        capture_output=True,
+        cwd=tmp_path,
+        timeout=60,
+        check=False,
+    )
+    assert done.returncode == 4
+    assert json.loads(done.stdout)["id"] == 1
+    assert b"Added 1 tool call to t.jsonl" in done.stderr
+    assert (tmp_path / "t.jsonl").read_bytes() == b'{"tool":"a","output":"--out"}\n'
+
+
 def test_record_writes_traces(run, monkeypatch: pytest.MonkeyPatch) -> None:  # type: ignore[no-untyped-def]
     seen = {}
 
@@ -186,7 +213,7 @@ def test_record_writes_traces(run, monkeypatch: pytest.MonkeyPatch) -> None:  # 
     result = run(*args, "--env", "TOKEN", "--out", "t.jsonl")
     assert result.code == 0
     assert "private data" in result.err
-    assert "only their size can be tracked: b." in result.err
+    assert "only their size can be tracked: b\n" in result.err
     assert seen == {"server": "python s.py", "env": {"TOKEN": "t"}}
     lines = Path("t.jsonl").read_text(encoding="utf-8").splitlines()
     assert [json.loads(line) for line in lines] == [

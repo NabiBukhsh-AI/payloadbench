@@ -72,7 +72,13 @@ def test_reports_from_different_tokenizers_are_refused(tokenizer: Any) -> None:
 
 
 def evaluated(
-    tokenizer: Any, correct: int, *, questions: int = 60, model: str = "m", enough: bool = True
+    tokenizer: Any,
+    correct: int,
+    *,
+    questions: int = 60,
+    model: str = "m",
+    enough: bool = True,
+    **extra: Any,
 ) -> Report:
     calls = [ToolCall(tool="a", output="[1]")]
     base = measure(calls, formats=load_formats(), tokenizer=tokenizer, config=Config())
@@ -85,6 +91,7 @@ def evaluated(
         high=0.05,
         losses=0,
         enough_data=enough,
+        **extra,
     )
     tool = base.tools[0]
     variants = [
@@ -118,6 +125,25 @@ def test_accuracy_is_not_judged_without_comparable_data(tokenizer: Any) -> None:
     scarce = gate(before, evaluated(tokenizer, 1, questions=8, enough=False))
     assert scarce.passed
     assert "not enough data to judge" in scarce.tools[0].notes[0]
+
+
+def test_the_accuracy_change_has_an_interval(tokenizer: Any) -> None:
+    def run(*correct: int) -> Report:
+        by_call = [(right, 4) for right in correct]
+        return evaluated(tokenizer, sum(correct), questions=4 * len(correct), by_call=by_call)
+
+    perfect = run(*[4] * 15)
+    unsure = gate(perfect, run(*[4] * 13, 2, 2)).tools[0]
+    assert unsure.accuracy
+    assert unsure.accuracy.low
+    assert unsure.accuracy.high is not None
+    assert unsure.accuracy.low < unsure.accuracy.difference < 0 < unsure.accuracy.high
+    assert "a change of -6.7 points (95% interval -" in unsure.failures[0]
+    assert unsure.failures[0].endswith("The interval includes no change, so this can be chance")
+    clear = gate(perfect, run(*[2] * 15)).tools[0]
+    assert "chance" not in clear.failures[0]
+    same = gate(perfect, perfect).tools[0]
+    assert "a change of +0.0 points (95% interval -5.0 to +5.0)" in same.notes[0]
 
 
 def test_every_report_states_what_accuracy_means(tokenizer: Any) -> None:

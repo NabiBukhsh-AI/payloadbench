@@ -5,6 +5,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- `proxy`: records live tool outputs between an MCP client and a stdio server.
+- `evaluate`: response times and input, cached and output tokens per request for each variant.
+- `gate`: a 95% interval for the change in reading accuracy.
+- `payloadbench.aio`: `evaluate` and `record` for programs that run an event loop.
+- Each retry of a model request is shown with its reason.
+
+### Changed
+
+- JSON Lines output, which MCP tools send for a returned list, counts as a list of records instead of
+  plain text. The figures of such tools change, so renew their baselines.
+- `Provider.complete` returns a `Reply` instead of a string.
+
+### Fixed
+
+- After a failed request, no further paid requests are started.
+
 ## [0.1.0] - 2026-12-24
 
 ### Added

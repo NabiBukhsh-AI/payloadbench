@@ -19,6 +19,7 @@ MAX_DEPTH = 100
 
 # A TOON array header: `[3]:`, `[3]{id,name}:`, `[2|]{a|b}:` or the keyed form `[2:]{x,y}:`.
 _TOON_HEADER = re.compile(r"\[\d+:?[\t|]?\](?:\{.*\})?:")
+_NEW_LINE = re.compile(r"[ \t\r]*\n[ \t\r\n]*")
 
 
 def _reject_constant(name: str) -> Json:
@@ -39,19 +40,47 @@ def _unique_keys(pairs: list[tuple[str, Json]]) -> Record:
     return result
 
 
+_DECODER = json.JSONDecoder(
+    parse_constant=_reject_constant, parse_float=_finite, object_pairs_hook=_unique_keys
+)
+
+
 def loads(text: str) -> Json:
     """Parse JSON, refusing anything that could not be written back without losing data."""
     try:
-        value = json.loads(
-            text,
-            parse_constant=_reject_constant,
-            parse_float=_finite,
-            object_pairs_hook=_unique_keys,
-        )
+        value = _DECODER.decode(text)
     except RecursionError:
         raise ValueError("nested too deeply") from None
     _check_depth(value)
     return value
+
+
+def _load_lines(text: str) -> list[Record]:
+    """Parse JSON Lines: two or more objects, each starting on a new line.
+
+    An object may span lines, because some servers indent every item of a list they send.
+    Only objects count, since lines of bare numbers or words are more likely to be plain text.
+    """
+    text = text.strip(" \t\r\n")
+    records: list[Record] = []
+    end = 0
+    while end < len(text) or not records:
+        if records:
+            gap = _NEW_LINE.match(text, end)
+            if gap is None:
+                raise ValueError("expected a new line between objects")
+            end = gap.end()
+        try:
+            value, end = _DECODER.raw_decode(text, end)
+        except RecursionError:
+            raise ValueError("nested too deeply") from None
+        if not isinstance(value, dict):
+            raise ValueError("not an object")
+        _check_depth(value, MAX_DEPTH - 1)  # the list around it is one level
+        records.append(value)
+    if len(records) < 2:
+        raise ValueError("a single object is not JSON Lines")
+    return records
 
 
 def _check_depth(value: Json, left: int = MAX_DEPTH) -> None:
@@ -82,11 +111,15 @@ def _dumps(value: Json, **options: Any) -> str:
 
 
 def parse_output(text: str) -> tuple[bool, Json]:
-    """Return ``(True, payload)`` for structured output and ``(False, None)`` for plain text."""
-    try:
-        return True, loads(text)
-    except ValueError:
-        pass
+    """Return ``(True, payload)`` for structured output and ``(False, None)`` for plain text.
+
+    JSON Lines become a list of records.
+    """
+    for parse in (loads, _load_lines):
+        try:
+            return True, parse(text)
+        except ValueError:
+            pass
     if _TOON_HEADER.search(text):
         try:
             payload = toon_format.decode(text)
