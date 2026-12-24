@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import email.utils
+import logging
 import random
 import time
 from collections.abc import Callable, Mapping
@@ -15,6 +16,7 @@ from payloadbench.errors import ProviderError
 DEFAULT_BASE_URL = "https://api.openai.com/v1"
 MAX_RETRIES = 4
 MAX_WAIT = 120.0
+_log = logging.getLogger(__name__)  # unconfigured, warnings go to stderr
 _RESERVED = {"model", "messages", "stream", "n"}
 
 
@@ -66,6 +68,8 @@ class OpenAICompatibleProvider:
                     problem += f" (asked to retry after {wait:.0f} s)"
                     break
             if attempt < MAX_RETRIES:
+                reason = " ".join(self._redact(problem).split())
+                _log.warning("%s. Retry %d of %d in %.0f s", reason, attempt + 1, MAX_RETRIES, wait)
                 self._sleep(wait)
         raise ProviderError(self._redact(f"the model request failed. {problem}"))
 

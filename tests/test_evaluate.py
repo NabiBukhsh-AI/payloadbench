@@ -232,6 +232,18 @@ def test_retries_are_bounded() -> None:
     assert patient.waits == []
 
 
+def test_each_retry_is_reported_without_leaking_the_key(caplog: pytest.LogCaptureFixture) -> None:
+    server = Server(
+        httpx.Response(429, headers={"Retry-After": "7"}, text="slow down,\n sk-secret"),
+        httpx.ReadTimeout("timed out"),
+        completion("ok"),
+    )
+    assert server.provider.complete("x") == "ok"
+    first, second = caplog.messages
+    assert first == "HTTP 429: slow down, [API key]. Retry 1 of 4 in 7 s"
+    assert second.startswith("ReadTimeout: timed out. Retry 2 of 4 in ")
+
+
 def test_client_errors_fail_at_once_without_leaking_the_key() -> None:
     server = Server(httpx.Response(401, text="bad key sk-secret"))
     with pytest.raises(ProviderError) as error:
