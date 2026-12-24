@@ -59,7 +59,7 @@ KEEP: No variant saves at least 5.0% against compact JSON.
 All tools: 200 calls, 32,321 tokens as recorded
 
  Variant        Total   vs json   Note
- ────────────────────────────────────────────────────
+ ────────────────────────────────────────────────────────
  current       32,321     +0.0%
  json          32,321     +0.0%
  json-pretty   57,366    +77.5%

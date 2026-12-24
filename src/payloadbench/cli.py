@@ -36,6 +36,7 @@ from payloadbench.recommend import apply_recommendations
 from payloadbench.record import parse_call
 from payloadbench.record import record as record_calls
 from payloadbench.report import GATE_RENDERERS, RENDERERS, is_report, load_report
+from payloadbench.report.text import count
 from payloadbench.sources import load_traces
 from payloadbench.tokenizers import load_tokenizer
 
@@ -308,7 +309,7 @@ def record(
     planned = [parse_call(text) for text in call]
     calls = record_calls(server, planned, env={name: os.environ[name] for name in env or []})
     _write_calls(calls, out)
-    _note(f"Wrote {len(calls)} tool calls to {out}. They may contain private data")
+    _note(f"Wrote {count(len(calls), 'tool call')} to {out}. They may contain private data")
     text = sorted({call.tool for call in calls if not parse_output(call.output)[0]})
     if text:
         _note(
