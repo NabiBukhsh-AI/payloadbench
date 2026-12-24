@@ -93,9 +93,10 @@ Checks: `ruff check`, `ruff format --check`, `mypy --strict src`, `pytest`.
 - `evaluate` against a real model: 360 requests to `claude-haiku-5-5` through Anthropic's
   OpenAI-compatible endpoint, on the synthetic demo traces.
 - CI on GitHub: Linux, Windows and macOS with Python 3.11 to 3.14.
+- Publishing to PyPI: 0.1.0 was uploaded by the release workflow, then installed from PyPI into a
+  clean environment on Windows, where `demo`, `measure` and `record` ran.
 
 ## Not verified
 
 - A complete run against any other provider. The one attempt with Gemini ended in HTTP 503 because
   the model was overloaded.
-- Publishing to PyPI.
