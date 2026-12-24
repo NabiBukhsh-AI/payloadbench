@@ -1,0 +1,72 @@
+"""Terminal report."""
+
+from __future__ import annotations
+
+import io
+
+from rich import box
+from rich.console import Console
+from rich.table import Table
+from rich.text import Text
+
+from payloadbench.models import Report, ToolReport
+from payloadbench.report import text as words
+
+
+def _table(*columns: str) -> Table:
+    table = Table(box=box.SIMPLE_HEAD, pad_edge=False)
+    for index, column in enumerate(columns):
+        is_text = index == 0 or column == "Note"
+        table.add_column(
+            column, justify="left" if is_text else "right", overflow="fold", no_wrap=not is_text
+        )
+    return table
+
+
+def _tool_table(tool: ToolReport) -> Table:
+    table = _table("Variant", "Total", "Mean", "Median", "p95", "vs json", "Note")
+    for variant in tool.variants:
+        stats = variant.tokens
+        cells = (
+            [
+                f"{stats.total:,}",
+                words.number(stats.mean),
+                words.number(stats.median),
+                f"{stats.p95:,}",
+                words.percent(variant.change or 0.0),
+            ]
+            if stats
+            else ["-"] * 5
+        )
+        table.add_row(Text(variant.name), *cells, Text(words.variant_note(tool, variant)))
+    return table
+
+
+def render_terminal(report: Report) -> str:
+    # Rendering to a string keeps this module free of side effects.
+    console = Console(file=io.StringIO(), width=100, record=True, force_terminal=False)
+    for line in words.header(report):
+        console.print(Text(line))
+    for tool in report.tools:
+        console.print()
+        console.print(Text(tool.tool, style="bold"))
+        console.print(Text(words.volume(tool)))
+        if tool.variants:
+            console.print(_tool_table(tool))
+    overall = report.overall
+    console.print()
+    console.print(
+        Text(f"All tools: {overall.calls:,} calls, {overall.tokens:,} tokens as recorded", "bold")
+    )
+    if overall.variants:
+        table = _table("Variant", "Total", "vs json", "Note")
+        for variant in overall.variants:
+            table.add_row(
+                Text(variant.name),
+                f"{variant.tokens:,}",
+                words.percent(variant.change),
+                Text(words.overall_note(variant)),
+            )
+        console.print(table)
+    lines = (line.rstrip() for line in console.export_text().splitlines())
+    return "\n".join(lines) + "\n"
