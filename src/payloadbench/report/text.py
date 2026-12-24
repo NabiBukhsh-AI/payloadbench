@@ -6,8 +6,10 @@ from payloadbench.models import (
     RECOMMENDED,
     SCOPE,
     Accuracy,
+    GateResult,
     OverallVariant,
     Report,
+    ToolGate,
     ToolReport,
     VariantReport,
 )
@@ -27,12 +29,16 @@ def number(value: float) -> str:
     return f"{value:,.0f}" if float(value).is_integer() else f"{value:,.1f}"
 
 
-def header(report: Report) -> list[str]:
-    """Lines that must accompany every report."""
+def provenance(report: Report | GateResult) -> list[str]:
+    """Where the numbers come from."""
     approximate = " (approximate: characters / 4, not a real tokenizer)"
     lines = [f"Tokenizer: {report.tokenizer}{approximate if report.approximate else ''}"]
-    if report.synthetic:
-        lines.insert(0, SYNTHETIC)
+    return [SYNTHETIC, *lines] if report.synthetic else lines
+
+
+def header(report: Report) -> list[str]:
+    """Lines that must accompany every report."""
+    lines = provenance(report)
     if report.evaluation:
         lines.append(f"Accuracy tested with: {report.evaluation.model}. {SCOPE}")
     else:
@@ -86,3 +92,20 @@ def overall_note(variant: OverallVariant) -> str:
         return "json wherever the advice is not to switch"
     tools = "tool" if variant.fallback_tools == 1 else "tools"
     return f"{variant.fallback_tools} {tools} counted as json"
+
+
+def gate_title(result: GateResult) -> str:
+    failed = sum(tool.status == "fail" for tool in result.tools)
+    if result.passed:
+        return "Gate passed"
+    return f"Gate failed: {failed} {'tool' if failed == 1 else 'tools'} got worse"
+
+
+def gate_header(result: GateResult) -> list[str]:
+    return [*provenance(result), SCOPE, *(f"Note: {note}" for note in result.notes)]
+
+
+def gate_cells(tool: ToolGate) -> list[str]:
+    before = "-" if tool.before is None else number(round(tool.before, 1))
+    after = "-" if tool.after is None else number(round(tool.after, 1))
+    return [before, after, "-" if tool.change is None else percent(tool.change)]

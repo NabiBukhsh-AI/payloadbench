@@ -150,3 +150,20 @@ def test_evaluate_reports_accuracy(run, small: str, provider: FakeProvider) -> N
     again = run(*args, "--format", "json")
     assert len(provider.prompts) == sent  # everything came from the cache
     assert json.loads(again.out)["evaluation"]["model"] == "m"
+
+
+def test_gate_exit_codes(run, small: str) -> None:  # type: ignore[no-untyped-def]
+    approx = ("--tokenizer", "approx")
+    run("measure", small, *approx, "--format", "json", "--out", "base.json")
+    passed = run("gate", small, "--baseline", "base.json", *approx)
+    assert passed.code == 0
+    assert "Gate passed" in passed.out
+
+    grown = Path(small).read_text(encoding="utf-8").replace('"output":"', '"output":"' + " " * 900)
+    Path("grown.jsonl").write_text(grown, encoding="utf-8")
+    failed = run("gate", "grown.jsonl", "--baseline", "base.json", *approx, "--format", "markdown")
+    assert failed.code == 1
+    assert failed.out.startswith("## Gate failed: 4 tools got worse")
+
+    assert run("gate", small, "--baseline", "missing.json", *approx).code == 2
+    assert run("gate", "base.json", "--baseline", "base.json").code == 0  # a saved report

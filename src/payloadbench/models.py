@@ -20,6 +20,7 @@ SCOPE = (
 )
 
 Status = Literal["switch", "keep", "unverified"]
+GateStatus = Literal["pass", "fail", "new", "missing"]
 
 
 class Model(BaseModel):
@@ -116,6 +117,29 @@ class Overall(Model):
     text_calls: int
     tokens: int
     variants: list[OverallVariant]
+
+
+class ToolGate(Model):
+    """One tool compared with its saved baseline. Sizes are mean tokens per recorded call."""
+
+    tool: str
+    status: GateStatus
+    before: float | None
+    after: float | None
+    change: float | None
+    failures: list[str] = Field(default_factory=list)
+    notes: list[str] = Field(default_factory=list)
+
+
+class GateResult(Model):
+    schema_version: Literal[1] = SCHEMA_VERSION
+    scope: str = SCOPE
+    passed: bool
+    tokenizer: str
+    approximate: bool
+    synthetic: bool
+    notes: list[str] = Field(default_factory=list)
+    tools: list[ToolGate]
 
 
 class EvaluationInfo(Model):

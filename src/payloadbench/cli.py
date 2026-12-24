@@ -26,16 +26,18 @@ from payloadbench.evaluate import (
     unique_prompts,
 )
 from payloadbench.formats import load_formats
+from payloadbench.gate import compare_with_baseline
 from payloadbench.measure import measure as measure_calls
 from payloadbench.models import EvaluationInfo, Report, ToolCall
 from payloadbench.payload import dumps
 from payloadbench.providers import PROVIDERS
 from payloadbench.providers.openai import DEFAULT_BASE_URL
 from payloadbench.recommend import apply_recommendations
-from payloadbench.report import RENDERERS
+from payloadbench.report import GATE_RENDERERS, RENDERERS, is_report, load_report
 from payloadbench.sources import load_traces
 from payloadbench.tokenizers import load_tokenizer
 
+EXIT_GATE_FAILED = 1
 EXIT_USAGE = 2
 
 app = typer.Typer(
@@ -48,6 +50,7 @@ app = typer.Typer(
 
 class OutputFormat(StrEnum):
     terminal = "terminal"
+    markdown = "markdown"
     json = "json"
 
 
@@ -86,6 +89,15 @@ def _write_calls(calls: list[ToolCall], out: Path) -> None:
 def _settings(config: Path | None, tokenizer: str | None) -> Config:
     settings = load_config(config)
     return settings.model_copy(update={"tokenizer": tokenizer}) if tokenizer else settings
+
+
+def _measure(traces: Path, source: str | None, settings: Config) -> Report:
+    return measure_calls(
+        load_traces(traces, source),
+        formats=load_formats(),
+        tokenizer=load_tokenizer(settings.tokenizer),
+        config=settings,
+    )
 
 
 def _advise(report: Report, settings: Config) -> Report:
@@ -144,12 +156,7 @@ def measure(
 ) -> None:
     """Count the tokens each tool costs in each format."""
     settings = _settings(config, tokenizer)
-    report = measure_calls(
-        load_traces(traces, source),
-        formats=load_formats(),
-        tokenizer=load_tokenizer(settings.tokenizer),
-        config=settings,
-    )
+    report = _measure(traces, source, settings)
     _write(RENDERERS[format.value](_advise(report, settings)), out)
 
 
@@ -249,6 +256,31 @@ def evaluate(
     )
     report = add_accuracy(report, items, replies, info=info, tokenizer=counter)
     _write(RENDERERS[format.value](_advise(report, settings)), out)
+
+
+@app.command()
+def gate(
+    traces: Annotated[
+        Path,
+        typer.Argument(help="Trace file, or a JSON report from evaluate.", show_default=False),
+    ],
+    baseline: Annotated[
+        Path, typer.Option("--baseline", help="JSON report from measure or evaluate.")
+    ],
+    format: FormatOpt = OutputFormat.terminal,
+    out: OutOpt = None,
+    config: ConfigOpt = None,
+    source: SourceOpt = None,
+    tokenizer: TokenizerOpt = None,
+) -> None:
+    """Compare with a saved baseline. Exits with 1 if a tool's output got worse."""
+    settings = _settings(config, tokenizer)
+    before = load_report(baseline)
+    after = load_report(traces) if is_report(traces) else _measure(traces, source, settings)
+    result = compare_with_baseline(before, after, config=settings)
+    _write(GATE_RENDERERS[format.value](result), out)
+    if not result.passed:
+        raise typer.Exit(EXIT_GATE_FAILED)
 
 
 def main() -> NoReturn:

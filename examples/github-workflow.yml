@@ -1,0 +1,41 @@
+# Copy to .github/workflows/payloadbench.yml in your own repository.
+#
+# Before the first run, save a baseline and commit it:
+#   payloadbench record --server "python server.py" --call 'list_issues {"state": "open"}' --out traces.jsonl
+#   payloadbench measure traces.jsonl --format json --out payloadbench-baseline.json
+name: Tool output size
+
+on: pull_request
+
+permissions:
+  contents: read
+
+jobs:
+  payloadbench:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      # Also install whatever your own server needs.
+      - run: pip install "payloadbench[mcp]"
+      # Keep the tokenizer vocabulary between runs, so that it is downloaded once.
+      - uses: actions/cache@v4
+        with:
+          path: .tiktoken
+          key: tiktoken-o200k_base
+      # List read-only calls that return the same data on every run.
+      - name: Record tool outputs
+        run: >
+          payloadbench record
+          --server "python server.py"
+          --call 'list_issues {"state": "open"}'
+          --out traces.jsonl
+      - name: Compare with the baseline
+        env:
+          TIKTOKEN_CACHE_DIR: ${{ github.workspace }}/.tiktoken
+        run: >
+          payloadbench gate traces.jsonl
+          --baseline payloadbench-baseline.json
+          --format markdown >> "$GITHUB_STEP_SUMMARY"

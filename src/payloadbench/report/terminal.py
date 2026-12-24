@@ -9,7 +9,7 @@ from rich.console import Console
 from rich.table import Table
 from rich.text import Text
 
-from payloadbench.models import BASELINE, Report, ToolReport, VariantReport
+from payloadbench.models import BASELINE, GateResult, Report, ToolReport, VariantReport
 from payloadbench.report import text as words
 
 
@@ -59,9 +59,31 @@ def _accuracy_table(variants: list[VariantReport]) -> Table:
     return table
 
 
+def _console() -> Console:
+    """Rendering to a string keeps this module free of side effects."""
+    return Console(file=io.StringIO(), width=100, record=True, force_terminal=False)
+
+
+def _text(console: Console) -> str:
+    lines = (line.rstrip() for line in console.export_text().splitlines())
+    return "\n".join(lines) + "\n"
+
+
+def render_gate_terminal(result: GateResult) -> str:
+    console = _console()
+    console.print(Text(words.gate_title(result)))
+    for line in words.gate_header(result):
+        console.print(Text(line))
+    table = _table("Tool", "Before", "After", "Change", "Status", "Note")
+    for tool in result.tools:
+        note = "; ".join([*tool.failures, *tool.notes])
+        table.add_row(Text(tool.tool), *words.gate_cells(tool), tool.status.upper(), Text(note))
+    console.print(table)
+    return _text(console)
+
+
 def render_terminal(report: Report) -> str:
-    # Rendering to a string keeps this module free of side effects.
-    console = Console(file=io.StringIO(), width=100, record=True, force_terminal=False)
+    console = _console()
     for line in words.header(report):
         console.print(Text(line))
     for tool in report.tools:
@@ -90,5 +112,4 @@ def render_terminal(report: Report) -> str:
                 Text(words.overall_note(variant)),
             )
         console.print(table)
-    lines = (line.rstrip() for line in console.export_text().splitlines())
-    return "\n".join(lines) + "\n"
+    return _text(console)
