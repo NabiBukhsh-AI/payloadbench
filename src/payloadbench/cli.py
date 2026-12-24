@@ -33,6 +33,8 @@ from payloadbench.payload import dumps
 from payloadbench.providers import PROVIDERS
 from payloadbench.providers.openai import DEFAULT_BASE_URL
 from payloadbench.recommend import apply_recommendations
+from payloadbench.record import parse_call
+from payloadbench.record import record as record_calls
 from payloadbench.report import GATE_RENDERERS, RENDERERS, is_report, load_report
 from payloadbench.sources import load_traces
 from payloadbench.tokenizers import load_tokenizer
@@ -62,7 +64,9 @@ OutOpt = Annotated[
 ConfigOpt = Annotated[
     Path | None, typer.Option("--config", help="Default: ./payloadbench.toml if it exists.")
 ]
-SourceOpt = Annotated[str | None, typer.Option("--source", help="Trace type. Detected by default.")]
+SourceOpt = Annotated[
+    str | None, typer.Option("--source", help="native, openai or otlp. Default: detect.")
+]
 TokenizerOpt = Annotated[
     str | None, typer.Option("--tokenizer", help="tiktoken:NAME, hf:REPO_OR_PATH or approx.")
 ]
@@ -281,6 +285,30 @@ def gate(
     _write(GATE_RENDERERS[format.value](result), out)
     if not result.passed:
         raise typer.Exit(EXIT_GATE_FAILED)
+
+
+@app.command()
+def record(
+    server: Annotated[
+        str, typer.Option("--server", help="Command that starts an MCP server, or its URL.")
+    ],
+    call: Annotated[
+        list[str], typer.Option("--call", help="A call to run: 'TOOL {\"arg\": 1}'. Repeatable.")
+    ],
+    out: Annotated[Path, typer.Option("--out", help="Trace file to write.")],
+    env: Annotated[
+        list[str] | None,
+        typer.Option("--env", help="Environment variable to pass on to the server. Repeatable."),
+    ] = None,
+) -> None:
+    """Save real tool outputs from an MCP server. Runs only the calls you list."""
+    missing = [name for name in env or [] if name not in os.environ]
+    if missing:
+        raise ConfigError(f"--env: {', '.join(missing)} is not set")
+    planned = [parse_call(text) for text in call]
+    calls = record_calls(server, planned, env={name: os.environ[name] for name in env or []})
+    _write_calls(calls, out)
+    _note(f"Wrote {len(calls)} tool calls to {out}. They may contain private data")
 
 
 def main() -> NoReturn:

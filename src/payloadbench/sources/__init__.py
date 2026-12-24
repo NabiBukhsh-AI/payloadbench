@@ -11,6 +11,8 @@ from payloadbench.errors import TraceError
 from payloadbench.models import ToolCall
 from payloadbench.payload import Json
 from payloadbench.sources.native import NativeSource
+from payloadbench.sources.openai import OpenAISource
+from payloadbench.sources.otlp import OtlpSource
 
 
 class Document(NamedTuple):
@@ -31,7 +33,7 @@ class Source(Protocol):
         """Yield tool calls, raising ``TraceError`` with the line of a malformed document."""
 
 
-SOURCES: dict[str, Source] = {s.name: s for s in (NativeSource(),)}
+SOURCES: dict[str, Source] = {s.name: s for s in (NativeSource(), OtlpSource(), OpenAISource())}
 
 
 def load_traces(path: Path, source: str | None = None) -> list[ToolCall]:

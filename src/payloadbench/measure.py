@@ -15,6 +15,7 @@ from payloadbench.formats import Format, encode_checked
 from payloadbench.models import (
     BASELINE,
     CURRENT,
+    FIELDS_SUFFIX,
     Overall,
     OverallVariant,
     Report,
@@ -24,6 +25,7 @@ from payloadbench.models import (
     VariantReport,
 )
 from payloadbench.payload import Json, parse_output
+from payloadbench.projection import project
 from payloadbench.tokenizers import Tokenizer
 
 
@@ -35,16 +37,23 @@ class Rendered(NamedTuple):
 
 
 def render_variants(
-    call: ToolCall, payload: Json, formats: Mapping[str, Format]
+    call: ToolCall, payload: Json, formats: Mapping[str, Format], fields: Sequence[str] = ()
 ) -> dict[str, Rendered]:
     """The text of every variant of one structured call."""
     rendered = {CURRENT: Rendered(call.output)}
-    for name, fmt in formats.items():
-        try:
-            rendered[name] = Rendered(encode_checked(fmt, payload))
-        except NotApplicableError as exc:
-            rendered[name] = Rendered(None, str(exc))
+    rendered |= {name: _render(fmt, payload) for name, fmt in formats.items()}
+    if fields:
+        rendered |= {
+            name + FIELDS_SUFFIX: _render(fmt, payload, fields) for name, fmt in formats.items()
+        }
     return rendered
+
+
+def _render(fmt: Format, payload: Json, fields: Sequence[str] = ()) -> Rendered:
+    try:
+        return Rendered(encode_checked(fmt, project(payload, fields) if fields else payload))
+    except NotApplicableError as exc:
+        return Rendered(None, str(exc))
 
 
 def token_stats(counts: Sequence[int]) -> TokenStats:
@@ -79,7 +88,12 @@ def measure(
     for tool, tool_calls in by_tool.items():
         recorded = token_stats([count(call.output) for call in tool_calls])
         structured = [(call, *parse_output(call.output)) for call in tool_calls]
-        rows = [render_variants(call, payload, formats) for call, ok, payload in structured if ok]
+        fields = config.fields_for(tool)
+        rows = [
+            render_variants(call, payload, formats, fields)
+            for call, ok, payload in structured
+            if ok
+        ]
         tools.append(
             ToolReport(
                 tool=tool,
@@ -88,7 +102,7 @@ def measure(
                 recorded=recorded,
                 call_share=len(tool_calls) / len(calls),
                 token_share=recorded.total / all_tokens if all_tokens else 0.0,
-                variants=_variant_reports(rows, formats, count) if rows else [],
+                variants=_variant_reports(rows, formats, fields, count) if rows else [],
             )
         )
     tools.sort(key=lambda t: (-t.recorded.total, t.tool))
@@ -109,6 +123,7 @@ def measure(
 def _variant_reports(
     rows: Sequence[Mapping[str, Rendered]],
     formats: Mapping[str, Format],
+    fields: Sequence[str],
     count: Callable[[str], int],
 ) -> list[VariantReport]:
     baseline = sum(count(row[BASELINE].text or "") for row in rows)
@@ -125,10 +140,18 @@ def _variant_reports(
                 tokens=stats,
                 change=change(stats.total, baseline) if stats else None,
                 not_applicable=problems.most_common(1)[0][0] if problems else None,
-                note=formats[name].note if name in formats else "",
+                note=_note(name, formats, fields),
             )
         )
     return reports
+
+
+def _note(name: str, formats: Mapping[str, Format], fields: Sequence[str]) -> str:
+    base = name.removesuffix(FIELDS_SUFFIX)
+    notes = [formats[base].note] if base in formats and formats[base].note else []
+    if base != name:
+        notes.append(f"removes every field except {', '.join(fields)}")
+    return " and ".join(notes)
 
 
 def overall(tools: Sequence[ToolReport]) -> Overall:

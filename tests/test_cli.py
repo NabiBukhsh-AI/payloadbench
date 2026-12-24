@@ -9,9 +9,10 @@ from pathlib import Path
 import pytest
 
 from payloadbench import cli
-from payloadbench.models import Report
+from payloadbench.models import Report, ToolCall
 from payloadbench.providers import PROVIDERS
 from payloadbench.providers.fake import FakeProvider
+from payloadbench.record import PlannedCall
 
 
 class Result:
@@ -167,3 +168,26 @@ def test_gate_exit_codes(run, small: str) -> None:  # type: ignore[no-untyped-de
 
     assert run("gate", small, "--baseline", "missing.json", *approx).code == 2
     assert run("gate", "base.json", "--baseline", "base.json").code == 0  # a saved report
+
+
+def test_record_writes_traces(run, monkeypatch: pytest.MonkeyPatch) -> None:  # type: ignore[no-untyped-def]
+    seen = {}
+
+    def fake(server: str, calls: list[PlannedCall], env: dict[str, str]) -> list[ToolCall]:
+        seen.update(server=server, env=env)
+        return [ToolCall(tool=call.tool, output='{"é": 1}') for call in calls]
+
+    monkeypatch.setattr(cli, "record_calls", fake)
+    monkeypatch.setenv("TOKEN", "t")
+    args = ("record", "--server", "python s.py", "--call", 'a {"x": 1}', "--call", "b")
+    result = run(*args, "--env", "TOKEN", "--out", "t.jsonl")
+    assert result.code == 0
+    assert "private data" in result.err
+    assert seen == {"server": "python s.py", "env": {"TOKEN": "t"}}
+    lines = Path("t.jsonl").read_text(encoding="utf-8").splitlines()
+    assert [json.loads(line) for line in lines] == [
+        {"tool": "a", "output": '{"é": 1}'},
+        {"tool": "b", "output": '{"é": 1}'},
+    ]
+    assert run(*args, "--env", "NOT_SET", "--out", "t.jsonl").code == 2
+    assert run("record", "--server", "s", "--call", "a [", "--out", "t.jsonl").code == 2

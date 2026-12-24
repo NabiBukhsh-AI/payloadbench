@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from payloadbench.config import Config
-from payloadbench.errors import BudgetError
+from payloadbench.errors import BudgetError, NotApplicableError
 from payloadbench.formats import Format
 from payloadbench.measure import render_variants
 from payloadbench.models import (
@@ -26,6 +26,7 @@ from payloadbench.models import (
     ToolReport,
 )
 from payloadbench.payload import parse_output
+from payloadbench.projection import project
 from payloadbench.providers import Provider
 from payloadbench.questions import Question, grade, make_questions
 from payloadbench.recommend import candidates
@@ -97,6 +98,7 @@ def plan(
     """
     items = []
     for tool in report.tools:
+        fields = config.fields_for(tool.tool)
         names = _variants_to_test(tool, config, all_variants)
         # Repeated payloads would count one observation several times.
         outputs = list(dict.fromkeys(call.output for call in calls if call.tool == tool.tool))
@@ -109,10 +111,16 @@ def plan(
             structured, payload = parse_output(output)
             if not structured:
                 continue
-            questions = make_questions(payload, rng=rng, limit=questions_per_call)
+            try:
+                # Asking about the kept fields only lets every variant answer every question.
+                visible = project(payload, fields) if fields else payload
+            except NotApplicableError:
+                continue
+            questions = make_questions(visible, rng=rng, limit=questions_per_call)
             if not questions:
                 continue
-            rendered = render_variants(ToolCall(tool=tool.tool, output=output), payload, formats)
+            call = ToolCall(tool=tool.tool, output=output)
+            rendered = render_variants(call, payload, formats, fields)
             for question in questions:
                 prompts = {
                     name: PROMPT.format(payload=rendered[name].text, question=question.text)
