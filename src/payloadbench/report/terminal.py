@@ -9,7 +9,7 @@ from rich.console import Console
 from rich.table import Table
 from rich.text import Text
 
-from payloadbench.models import Report, ToolReport
+from payloadbench.models import BASELINE, Report, ToolReport, VariantReport
 from payloadbench.report import text as words
 
 
@@ -42,6 +42,23 @@ def _tool_table(tool: ToolReport) -> Table:
     return table
 
 
+def _accuracy_table(variants: list[VariantReport]) -> Table:
+    table = _table("Variant", "Correct", "Accuracy", "Points vs json", "95% interval")
+    for variant in variants:
+        accuracy = variant.accuracy
+        if accuracy is None:
+            continue
+        is_baseline = variant.name == BASELINE
+        table.add_row(
+            Text(variant.name),
+            f"{accuracy.correct}/{accuracy.questions}",
+            f"{accuracy.rate:.1%}",
+            "baseline" if is_baseline else words.points(accuracy.difference),
+            "" if is_baseline else words.interval(accuracy),
+        )
+    return table
+
+
 def render_terminal(report: Report) -> str:
     # Rendering to a string keeps this module free of side effects.
     console = Console(file=io.StringIO(), width=100, record=True, force_terminal=False)
@@ -53,6 +70,11 @@ def render_terminal(report: Report) -> str:
         console.print(Text(words.volume(tool)))
         if tool.variants:
             console.print(_tool_table(tool))
+        tested = [variant for variant in tool.variants if variant.accuracy]
+        if tested:
+            console.print(_accuracy_table(tested))
+        if advice := words.advice(tool):
+            console.print(Text(advice))
     overall = report.overall
     console.print()
     console.print(

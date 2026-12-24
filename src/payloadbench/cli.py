@@ -2,21 +2,36 @@
 
 from __future__ import annotations
 
+import json
+import os
 import sys
 from enum import StrEnum
 from pathlib import Path
-from typing import Annotated, NoReturn
+from typing import Annotated, Any, NoReturn
 
 import typer
+from rich.console import Console
+from rich.progress import Progress
 
 from payloadbench import __version__
 from payloadbench.config import Config, load_config
 from payloadbench.demo import demo_calls
-from payloadbench.errors import PayloadbenchError
+from payloadbench.errors import ConfigError, PayloadbenchError, ProviderError
+from payloadbench.evaluate import (
+    ReplyCache,
+    add_accuracy,
+    ask,
+    check_budget,
+    plan,
+    unique_prompts,
+)
 from payloadbench.formats import load_formats
 from payloadbench.measure import measure as measure_calls
-from payloadbench.models import Report, ToolCall
+from payloadbench.models import EvaluationInfo, Report, ToolCall
 from payloadbench.payload import dumps
+from payloadbench.providers import PROVIDERS
+from payloadbench.providers.openai import DEFAULT_BASE_URL
+from payloadbench.recommend import apply_recommendations
 from payloadbench.report import RENDERERS
 from payloadbench.sources import load_traces
 from payloadbench.tokenizers import load_tokenizer
@@ -73,13 +88,23 @@ def _settings(config: Path | None, tokenizer: str | None) -> Config:
     return settings.model_copy(update={"tokenizer": tokenizer}) if tokenizer else settings
 
 
-def _measure(calls: list[ToolCall], settings: Config) -> Report:
-    return measure_calls(
-        calls,
-        formats=load_formats(),
-        tokenizer=load_tokenizer(settings.tokenizer),
-        config=settings,
+def _advise(report: Report, settings: Config) -> Report:
+    return apply_recommendations(
+        report, min_saving=settings.min_saving, accuracy_margin=settings.accuracy_margin
     )
+
+
+def _parse_params(values: list[str]) -> dict[str, Any]:
+    params = {}
+    for item in values:
+        key, separator, value = item.partition("=")
+        if not (key and separator):
+            raise ConfigError(f"--param {item!r}: expected key=value")
+        try:
+            params[key] = json.loads(value)
+        except ValueError:
+            params[key] = value
+    return params
 
 
 def _version(value: bool) -> None:
@@ -119,8 +144,111 @@ def measure(
 ) -> None:
     """Count the tokens each tool costs in each format."""
     settings = _settings(config, tokenizer)
-    report = _measure(load_traces(traces, source), settings)
-    _write(RENDERERS[format.value](report), out)
+    report = measure_calls(
+        load_traces(traces, source),
+        formats=load_formats(),
+        tokenizer=load_tokenizer(settings.tokenizer),
+        config=settings,
+    )
+    _write(RENDERERS[format.value](_advise(report, settings)), out)
+
+
+@app.command()
+def evaluate(
+    traces: TracesArg,
+    model: Annotated[str, typer.Option("--model", help="Model name sent to the provider.")],
+    base_url: Annotated[
+        str, typer.Option("--base-url", help="Any OpenAI-compatible endpoint.")
+    ] = DEFAULT_BASE_URL,
+    api_key_env: Annotated[
+        str | None,
+        typer.Option(
+            "--api-key-env",
+            help="Environment variable holding the API key. Defaults to OPENAI_API_KEY for the "
+            "default base URL, and to sending no key anywhere else.",
+        ),
+    ] = None,
+    param: Annotated[
+        list[str] | None, typer.Option("--param", help="Extra request field, key=value.")
+    ] = None,
+    dry_run: Annotated[
+        bool, typer.Option("--dry-run", help="Show the cost and stop before any request.")
+    ] = False,
+    max_requests: Annotated[
+        int, typer.Option(min=0, help="Refuse to send more requests, not counting retries.")
+    ] = 500,
+    calls_per_tool: Annotated[int, typer.Option(min=1, help="Calls sampled per tool.")] = 15,
+    questions_per_call: Annotated[int, typer.Option(min=1, help="Questions per call.")] = 4,
+    all_variants: Annotated[
+        bool, typer.Option("--all-variants", help="Also test variants that are not cheaper.")
+    ] = False,
+    concurrency: Annotated[int, typer.Option(min=1, max=64, help="Parallel requests.")] = 4,
+    seed: Annotated[int, typer.Option(help="Selects calls and questions.")] = 0,
+    cache_dir: Annotated[
+        Path, typer.Option(help="Replies are kept here, so an interrupted run resumes for free.")
+    ] = Path(".payloadbench/cache"),
+    format: FormatOpt = OutputFormat.terminal,
+    out: OutOpt = None,
+    config: ConfigOpt = None,
+    source: SourceOpt = None,
+    tokenizer: TokenizerOpt = None,
+) -> None:
+    """Test whether a model can read each format. Sends trace content to the provider."""
+    settings = _settings(config, tokenizer)
+    if api_key_env is None and base_url.rstrip("/") == DEFAULT_BASE_URL:
+        api_key_env = "OPENAI_API_KEY"
+    api_key = os.environ.get(api_key_env) if api_key_env else None
+    provider = PROVIDERS["openai"](
+        model, base_url=base_url, api_key=api_key, params=_parse_params(param or [])
+    )
+    calls = load_traces(traces, source)
+    formats = load_formats()
+    counter = load_tokenizer(settings.tokenizer)
+    report = measure_calls(calls, formats=formats, tokenizer=counter, config=settings)
+    items = plan(
+        calls,
+        report,
+        formats=formats,
+        config=settings,
+        seed=seed,
+        calls_per_tool=calls_per_tool,
+        questions_per_call=questions_per_call,
+        all_variants=all_variants,
+    )
+    prompts = unique_prompts(items)
+    cache = ReplyCache(cache_dir)
+    pending = [prompt for prompt in prompts if cache.get(provider, prompt) is None]
+    tokens = sum(map(counter.count, pending))
+    estimate = f"about {tokens:,} input tokens, counted with {counter.name}"
+    _note(f"{len(pending):,} requests to {model} at {base_url} ({estimate})")
+    if len(prompts) > len(pending):
+        _note(f"{len(prompts) - len(pending):,} replies are already cached")
+    if dry_run:
+        if len(pending) > max_requests:
+            _note(f"A real run would be refused: --max-requests is {max_requests}")
+        _note("Dry run: nothing was sent")
+        return
+    check_budget(len(pending), max_requests)
+    if pending and api_key_env and not api_key:
+        raise ProviderError(f"set {api_key_env} to your API key")
+    with Progress(console=Console(stderr=True), transient=True) as progress:
+        task = progress.add_task("Asking", total=len(pending))
+        replies = ask(
+            prompts,
+            provider,
+            cache,
+            max_requests=max_requests,
+            concurrency=concurrency,
+            on_reply=lambda: progress.advance(task),
+        )
+    info = EvaluationInfo(
+        model=model,
+        seed=seed,
+        calls_per_tool=calls_per_tool,
+        questions_per_call=questions_per_call,
+    )
+    report = add_accuracy(report, items, replies, info=info, tokenizer=counter)
+    _write(RENDERERS[format.value](_advise(report, settings)), out)
 
 
 def main() -> NoReturn:

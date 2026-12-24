@@ -12,6 +12,12 @@ CURRENT = "current"
 BASELINE = "json"
 PRETTY = "json-pretty"
 FIELDS_SUFFIX = "+fields"
+RECOMMENDED = "recommended"
+
+SCOPE = (
+    "Reading accuracy measures whether a model can read values out of a payload. "
+    "It is not a test of full agent success."
+)
 
 Status = Literal["switch", "keep", "unverified"]
 
@@ -55,7 +61,8 @@ class Accuracy(Model):
     difference: float
     low: float
     high: float
-    all_agree: bool
+    losses: int
+    """Questions the baseline got right and the variant got wrong."""
     enough_data: bool
 
     @property
@@ -120,6 +127,7 @@ class EvaluationInfo(Model):
 
 class Report(Model):
     schema_version: Literal[1] = SCHEMA_VERSION
+    scope: str = SCOPE
     tokenizer: str
     approximate: bool
     synthetic: bool
