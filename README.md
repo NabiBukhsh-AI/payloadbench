@@ -12,10 +12,10 @@ bigger or harder to read.
 
 ## Quick start
 
-`payloadbench` needs Python 3.11 or later and is not on PyPI yet. From a clone of this repository:
+`payloadbench` needs Python 3.11 or later:
 
 ```console
-pip install .
+pip install payloadbench
 payloadbench demo --out demo.jsonl
 payloadbench measure demo.jsonl
 ```
@@ -86,10 +86,11 @@ These are also detected automatically (or choose one with `--source`):
   results is opt-in in most instrumentation. The OpenTelemetry conventions store JSON results as
   structures, so `current` is their compact form and extra whitespace in the original is lost.
 
-To record from an MCP server, install the extra and list the calls to run:
+To record from an MCP server, install the extra and list the calls to run. The `examples/` files used
+here and below are in [the repository](https://github.com/NabiBukhsh-AI/payloadbench/tree/main/examples):
 
 ```console
-pip install ".[mcp]"
+pip install "payloadbench[mcp]"
 payloadbench record --server "python examples/server.py" --call 'list_issues {"state": "open"}' --out traces.jsonl
 payloadbench measure traces.jsonl
 ```
@@ -186,7 +187,7 @@ and missing tools are listed but do not fail.
 
 Exit codes: 0 success, 1 gate failure, 2 usage or input error.
 
-[examples/github-workflow.yml](examples/github-workflow.yml) is a GitHub Actions workflow to copy.
+[examples/github-workflow.yml](https://github.com/NabiBukhsh-AI/payloadbench/blob/main/examples/github-workflow.yml) is a GitHub Actions workflow to copy.
 
 ## Configuration
 
@@ -213,7 +214,7 @@ records sit inside an object, its other keys, such as `next_cursor`, are kept. T
 payloadbench measure demo.jsonl --config examples/payloadbench.toml
 ```
 
-Tokenizers are `tiktoken:NAME`, `hf:REPO_OR_PATH` (needs `pip install ".[hf]"`) and `approx`, which is
+Tokenizers are `tiktoken:NAME`, `hf:REPO_OR_PATH` (needs `pip install "payloadbench[hf]"`) and `approx`, which is
 characters divided by four and is labelled as approximate everywhere. Use the tokenizer of the model
 you run: in the demo, `approx` reports that TOON saves 12% on `get_user`, while real tokens show it
 costing 1% more.
@@ -240,7 +241,7 @@ costing 1% more.
 | --- | --- | --- |
 | [TOON CLI](https://github.com/toon-format/toon) | Converts between JSON and TOON. `--stats` estimates the tokens saved for one file. | `payloadbench` uses recorded calls, weights them by volume, tests reading accuracy, and treats keeping JSON as a valid result. |
 | [tool-tax](https://github.com/SihyeonJeon/tool-tax) | Estimates what tool *definitions* (schemas) cost in context. | `payloadbench` measures tool *outputs*. The two complement each other. |
-| [TERSE](https://github.com/RudsonCarvalho/terse-format) | A compact serialization format for model input. | A format, not a benchmark. It could be added to `payloadbench` as a [plugin](CONTRIBUTING.md#worked-example-adding-a-format). |
+| [TERSE](https://github.com/RudsonCarvalho/terse-format) | A compact serialization format for model input. | A format, not a benchmark. It could be added to `payloadbench` as a [plugin](https://github.com/NabiBukhsh-AI/payloadbench/blob/main/CONTRIBUTING.md#worked-example-adding-a-format). |
 
 The design follows what Apify learned from
 [adding TOON to their MCP server and removing it again](https://aaif.io/blog/we-added-toon-to-our-mcp-server-then-removed-it):
@@ -259,5 +260,5 @@ Not in this version, in no particular order:
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Report security problems as described in
-[SECURITY.md](SECURITY.md). MIT licensed.
+See [CONTRIBUTING.md](https://github.com/NabiBukhsh-AI/payloadbench/blob/main/CONTRIBUTING.md). Report security problems as described in
+[SECURITY.md](https://github.com/NabiBukhsh-AI/payloadbench/blob/main/SECURITY.md). MIT licensed.
