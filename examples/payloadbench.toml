@@ -1,0 +1,9 @@
+[payloadbench]
+tokenizer = "tiktoken:o200k_base"
+min_saving = 0.05        # a variant must save at least 5% of tokens
+accuracy_margin = 0.05   # and lose no more than 5 points of accuracy
+max_growth = 0.10        # gate: allowed growth in mean tokens per call
+
+[tools.search_products]
+fields = ["id", "name", "price"]
+max_tokens_per_call = 800

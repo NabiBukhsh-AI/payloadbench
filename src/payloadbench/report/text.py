@@ -36,6 +36,10 @@ def provenance(report: Report | GateResult) -> list[str]:
     return [SYNTHETIC, *lines] if report.synthetic else lines
 
 
+def count(number: int, noun: str) -> str:
+    return f"{number:,} {noun}{'' if number == 1 else 's'}"
+
+
 def header(report: Report) -> list[str]:
     """Lines that must accompany every report."""
     lines = provenance(report)
@@ -66,15 +70,20 @@ def advice(tool: ToolReport) -> str:
 
 def volume(tool: ToolReport) -> str:
     line = (
-        f"{tool.calls:,} calls ({share(tool.call_share)} of calls), "
+        f"{count(tool.calls, 'call')} ({share(tool.call_share)} of calls), "
         f"{tool.recorded.total:,} tokens ({share(tool.token_share)} of tokens)"
     )
     if tool.text_calls:
         line += (
-            f". {tool.text_calls:,} plain-text calls are counted here "
-            "but excluded from the format comparison"
+            f". Plain text, counted here but excluded from the format comparison: "
+            f"{count(tool.text_calls, 'call')}"
         )
     return line
+
+
+def total(report: Report) -> str:
+    overall = report.overall
+    return f"All tools: {count(overall.calls, 'call')}, {overall.tokens:,} tokens as recorded"
 
 
 def variant_note(tool: ToolReport, variant: VariantReport) -> str:
@@ -90,15 +99,14 @@ def overall_note(variant: OverallVariant) -> str:
         return ""
     if variant.name == RECOMMENDED:
         return "json wherever the advice is not to switch"
-    tools = "tool" if variant.fallback_tools == 1 else "tools"
-    return f"{variant.fallback_tools} {tools} counted as json"
+    return f"{count(variant.fallback_tools, 'tool')} counted as json"
 
 
 def gate_title(result: GateResult) -> str:
     failed = sum(tool.status == "fail" for tool in result.tools)
     if result.passed:
         return "Gate passed"
-    return f"Gate failed: {failed} {'tool' if failed == 1 else 'tools'} got worse"
+    return f"Gate failed: {count(failed, 'tool')} got worse"
 
 
 def gate_header(result: GateResult) -> list[str]:

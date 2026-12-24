@@ -134,7 +134,7 @@ def test_markdown_escapes_tool_names(call: Callable[..., ToolCall], tokenizer: A
     subject = measure(calls, formats=load_formats(), tokenizer=tokenizer, config=Config())
     text = render_markdown(subject)
     assert r"### a\|b\_\<c\>" in text
-    assert "plain-text calls are counted here but excluded" in text
+    assert "excluded from the format comparison: 1 call" in text
     tables = [line for line in text.splitlines() if line.startswith("|")]
     assert {line.replace(r"\|", "").count("|") for line in tables} == {5, 8}
     accuracy = render_markdown(evaluated(tokenizer, 57))

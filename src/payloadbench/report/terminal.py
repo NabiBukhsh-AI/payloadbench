@@ -99,9 +99,7 @@ def render_terminal(report: Report) -> str:
             console.print(Text(advice))
     overall = report.overall
     console.print()
-    console.print(
-        Text(f"All tools: {overall.calls:,} calls, {overall.tokens:,} tokens as recorded", "bold")
-    )
+    console.print(Text(words.total(report), "bold"))
     if overall.variants:
         table = _table("Variant", "Total", "vs json", "Note")
         for variant in overall.variants:

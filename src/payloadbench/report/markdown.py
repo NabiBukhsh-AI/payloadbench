@@ -61,7 +61,7 @@ def render_markdown(report: Report) -> str:
     overall = report.overall
     lines = ["## payloadbench", "", *(f"- {_escape(line)}" for line in words.header(report)), ""]
     lines += [
-        f"**All tools:** {overall.calls:,} calls, {overall.tokens:,} tokens as recorded",
+        f"**{words.total(report)}**",
         *_table(
             ["Variant", "Total", "vs json", "Note"],
             (

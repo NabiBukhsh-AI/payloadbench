@@ -14,14 +14,14 @@ jobs:
   payloadbench:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
       # Also install whatever your own server needs.
       - run: pip install "payloadbench[mcp]"
       # Keep the tokenizer vocabulary between runs, so that it is downloaded once.
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: .tiktoken
           key: tiktoken-o200k_base

@@ -40,6 +40,56 @@ Checks: `ruff check`, `ruff format --check`, `mypy --strict src`, `pytest`.
 - **Projection keeps the other keys of a page** such as `next_cursor`. Dropping them silently could
   break pagination, and keeping them can only understate the saving.
 
-## Deviations from the prompt
+## Deviations from the prompt, and why
 
-See the end of this file; updated as they come up.
+**Library behaviour**
+
+- `tokenizers` 1.0 removed `Tokenizer.encode`; a tokenizer must be compiled first. The `hf` extra
+  therefore requires 1.x. Truncation and padding stored in a `tokenizer.json` are switched off,
+  because they would silently cap or inflate counts.
+- OTLP results are unwrapped from `value` and `parts`. If both exist, `parts` wins, because it is what
+  was sent to the model. The conventions deserialize JSON strings, so for structured results `current`
+  is compact JSON and not the original bytes.
+
+**Statistics and advice**
+
+- `-3/n` is applied whenever a variant lost no question, not only when every pair agrees. Otherwise
+  one lucky win in 20 questions would look better proven than full agreement. It is subtracted from
+  the bootstrap bound, which gives exactly `-3/n` when every pair agrees.
+- A variant that lost no question but has too few of them to reach the margin is `unverified`, not
+  `keep`: the data is insufficient, not negative. At a 5-point margin, 60 questions are needed, so the
+  defaults are 15 calls with 4 questions each.
+- By default `evaluate` tests only variants that could be recommended, plus the baseline and the
+  recorded text. Testing the others costs money and cannot change the advice. `--all-variants` does it.
+- Repeated identical payloads are sampled once, because they are one observation.
+- If the recorded output is larger than compact JSON, the reason says to minify it. The three statuses
+  alone could not express that.
+
+**Command line**
+
+- `gate` also accepts a JSON report in place of traces. Traces hold no accuracy results, so this is how
+  accuracy can be gated.
+- Added `--api-key-env`. `OPENAI_API_KEY` is only sent to the default base URL, so that pointing
+  `--base-url` at another host does not leak it.
+- Added `record --env`, because MCP servers inherit almost no environment and often need a token.
+- `record` stops at a tool error and writes nothing. A saved error would look like a small output and
+  hide a broken tool.
+- Added `max_growth` to the config, for the 10% growth limit.
+
+**Structure**
+
+- Two modules are not in the prompt's layout: `errors.py`, and `payload.py` for JSON parsing,
+  comparison and record finding, which formats, projection and questions share.
+- There is a provider registry as asked, but no `--provider` option, because there is one real provider.
+
+**Known gap**
+
+- Output that is JSON Lines counts as plain text, as the prompt's parsing rule says. MCP tools built
+  with the Python SDK produce it when they return a list. `record` warns about it, and it is first on
+  the roadmap.
+
+## Not verified
+
+- Real model calls. No API key or local model was available. The HTTP client was exercised against a
+  scripted local server, including 429 responses and resuming from the cache.
+- CI on GitHub, publishing to PyPI, and running on macOS and Linux.

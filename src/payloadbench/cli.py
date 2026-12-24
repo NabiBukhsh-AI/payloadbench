@@ -29,7 +29,7 @@ from payloadbench.formats import load_formats
 from payloadbench.gate import compare_with_baseline
 from payloadbench.measure import measure as measure_calls
 from payloadbench.models import EvaluationInfo, Report, ToolCall
-from payloadbench.payload import dumps
+from payloadbench.payload import dumps, parse_output
 from payloadbench.providers import PROVIDERS
 from payloadbench.providers.openai import DEFAULT_BASE_URL
 from payloadbench.recommend import apply_recommendations
@@ -309,6 +309,13 @@ def record(
     calls = record_calls(server, planned, env={name: os.environ[name] for name in env or []})
     _write_calls(calls, out)
     _note(f"Wrote {len(calls)} tool calls to {out}. They may contain private data")
+    text = sorted({call.tool for call in calls if not parse_output(call.output)[0]})
+    if text:
+        _note(
+            f"Not JSON or TOON, so only their size can be tracked: {', '.join(text)}. "
+            "Some servers send a list as one text block per item. Returning one JSON string fixes "
+            "that"
+        )
 
 
 def main() -> NoReturn:

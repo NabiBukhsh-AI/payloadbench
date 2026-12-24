@@ -175,7 +175,10 @@ def test_record_writes_traces(run, monkeypatch: pytest.MonkeyPatch) -> None:  # 
 
     def fake(server: str, calls: list[PlannedCall], env: dict[str, str]) -> list[ToolCall]:
         seen.update(server=server, env=env)
-        return [ToolCall(tool=call.tool, output='{"é": 1}') for call in calls]
+        return [
+            ToolCall(tool=call.tool, output='{"é": 1}' if call.arguments else "text")
+            for call in calls
+        ]
 
     monkeypatch.setattr(cli, "record_calls", fake)
     monkeypatch.setenv("TOKEN", "t")
@@ -183,11 +186,12 @@ def test_record_writes_traces(run, monkeypatch: pytest.MonkeyPatch) -> None:  # 
     result = run(*args, "--env", "TOKEN", "--out", "t.jsonl")
     assert result.code == 0
     assert "private data" in result.err
+    assert "only their size can be tracked: b." in result.err
     assert seen == {"server": "python s.py", "env": {"TOKEN": "t"}}
     lines = Path("t.jsonl").read_text(encoding="utf-8").splitlines()
     assert [json.loads(line) for line in lines] == [
         {"tool": "a", "output": '{"é": 1}'},
-        {"tool": "b", "output": '{"é": 1}'},
+        {"tool": "b", "output": "text"},
     ]
     assert run(*args, "--env", "NOT_SET", "--out", "t.jsonl").code == 2
     assert run("record", "--server", "s", "--call", "a [", "--out", "t.jsonl").code == 2
