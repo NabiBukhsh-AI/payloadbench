@@ -11,6 +11,7 @@ from payloadbench.models import (
     Report,
     ToolGate,
     ToolReport,
+    Usage,
     VariantReport,
 )
 
@@ -47,6 +48,8 @@ def header(report: Report) -> list[str]:
         lines.append(f"Accuracy tested with: {report.evaluation.model}. {SCOPE}")
     else:
         lines.append(f"Reading accuracy was not tested. {SCOPE}")
+    if any(variant.usage for tool in report.tools for variant in tool.variants):
+        lines.append(SPEED)
     return lines + [f"Warning: {warning}" for warning in report.warnings]
 
 
@@ -56,6 +59,23 @@ def points(value: float) -> str:
 
 def interval(accuracy: Accuracy) -> str:
     return f"{points(accuracy.low)} to {points(accuracy.high)}"
+
+
+SPEED = (
+    "Speed and tokens are per request. Times include the network and depend on load, so small "
+    "differences are noise. Cached is the input the provider read from its prompt cache."
+)
+SPEED_COLUMNS = ("Median s", "p95 s", "Input", "Cached", "Output")
+
+
+def speed_cells(usage: Usage) -> list[str]:
+    """Token counts are of the whole prompt, question included."""
+    counts = (usage.input_tokens, usage.cached_tokens, usage.output_tokens)
+    return [
+        f"{usage.median_seconds:.2f}",
+        f"{usage.p95_seconds:.2f}",
+        *("-" if value is None else number(round(value, 1)) for value in counts),
+    ]
 
 
 def advice(tool: ToolReport) -> str:

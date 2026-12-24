@@ -86,7 +86,31 @@ These are also detected automatically (or choose one with `--source`):
   results is opt-in in most instrumentation. The OpenTelemetry conventions store JSON results as
   structures, so `current` is their compact form and extra whitespace in the original is lost.
 
-To record from an MCP server, install the extra and list the calls to run. The `examples/` files used
+- **JSON Lines output** counts as a list of records. This is what MCP tools built with the Python SDK
+  send when they return a list. A list of one item cannot be told apart from a single object.
+
+### Record what your agent really does
+
+Put `payloadbench proxy` in front of a stdio MCP server in your client's configuration, and use the
+agent as usual:
+
+```json
+{
+  "mcpServers": {
+    "issues": {
+      "command": "payloadbench",
+      "args": ["proxy", "--out", "/absolute/path/traces.jsonl", "--", "python", "server.py"]
+    }
+  }
+}
+```
+
+Messages pass through unchanged, and each successful tool result is appended to the file. Use a
+separate file for each server. The proxy needs no extra. It does not support servers reached by URL.
+
+### Record a fixed list of calls
+
+To record from an MCP server yourself, install the extra and list the calls to run. The `examples/` files used
 here and below are in [the repository](https://github.com/NabiBukhsh-AI/payloadbench/tree/main/examples):
 
 ```console
@@ -100,7 +124,7 @@ basic environment variables; add others with `--env NAME`. `--server` also accep
 work in Bash and Zsh; Windows PowerShell 5.1 needs `'list_issues {\"state\": \"open\"}'`.
 
 > [!WARNING]
-> Traces can contain private data. Keep them out of version control unless the data is invented.
+> Traces can contain private data, and the proxy records every tool result. Keep them out of version control unless the data is invented.
 
 ## Test whether a model can read it
 
@@ -147,13 +171,33 @@ success.**
 By default, only variants that are cheap enough to be recommended are tested, along with compact
 JSON and the recorded text. `--all-variants` tests everything.
 
+### Speed and prompt caching
+
+`evaluate` also reports, for each variant it tests, the median and 95th percentile response time and
+the input, cached and output tokens per request. `-` means that the provider does not report a number.
+
+- Times cover the request that succeeded, not retries. They include the network and depend on load.
+  Use `--concurrency 1` for steadier times, and treat small differences as noise.
+- Input tokens are the provider's own count of the whole prompt, so they also show how far the
+  configured tokenizer is off.
+- Output tokens can include thinking. A format that makes a model think longer can cost more than it
+  saves.
+- Cached tokens are what the provider read from its prompt cache. Providers only cache long prompts,
+  so short outputs show 0. Caching makes repeated input cheaper in every format alike: it lowers what
+  a saving is worth, but not which format is smallest.
+
+Replies cached by version 0.1 have no timing. Delete `.payloadbench/cache` to measure them.
+
 ### What the advice means
 
 | Status | Meaning |
 | --- | --- |
 | `SWITCH` | The cheapest variant that saves at least 5% of tokens and whose lower accuracy bound is no worse than -5 points. |
 | `KEEP` | Nothing qualifies. Send compact JSON. |
-| `UNVERIFIED` | Something is cheaper, but its accuracy was not tested or there is too little data. This is not advice to switch. |
+| `UNVERIFIED` | Something is cheaper, but its accuracy was not tested, there is too little data, or the model misreads compact JSON too. This is not advice to switch. |
+
+Accuracy is relative to compact JSON, so the model must also answer at least 80% of the questions
+correctly with compact JSON. Otherwise two formats it cannot read would look equally good.
 
 A tool needs at least 5 calls and 20 questions. With the default margin of 5 points, a variant that
 loses no question needs 60.
@@ -184,6 +228,10 @@ The gate looks at the text your tools really returned. It fails if a tool's mean
 by more than 10%, or exceed a budget from the config. To gate accuracy too, save the baseline with
 `evaluate --format json`, and pass the JSON report of a new `evaluate` run instead of the traces. New
 and missing tools are listed but do not fail.
+
+A drop in accuracy of more than 5 points fails. The report shows the change with a 95% interval, and
+says so if the interval includes no change, because the drop can then be chance. Asking more questions
+narrows it. Baselines saved by version 0.1 have no interval until you renew them.
 
 Exit codes: 0 success, 1 gate failure, 2 usage or input error.
 
@@ -219,17 +267,45 @@ characters divided by four and is labelled as approximate everywhere. Use the to
 you run: in the demo, `approx` reports that TOON saves 12% on `get_user`, while real tokens show it
 costing 1% more.
 
+## Use it from Python
+
+`payloadbench.aio` is for programs that run an event loop:
+
+```python
+import asyncio
+import os
+from pathlib import Path
+
+from payloadbench import aio
+from payloadbench.providers.openai import OpenAICompatibleProvider
+from payloadbench.report.markdown import render_markdown
+from payloadbench.sources import load_traces
+
+
+async def main() -> None:
+    provider = OpenAICompatibleProvider("gpt-4o-mini", api_key=os.environ["OPENAI_API_KEY"])
+    report = await aio.evaluate(load_traces(Path("demo.jsonl")), provider)
+    print(render_markdown(report))
+
+
+asyncio.run(main())
+```
+
+`aio.evaluate` takes the same settings as the command. Cancelling it sends nothing more; requests
+already under way finish, and their replies are cached. `aio.record` records from an MCP server. The
+API can still change between minor versions.
+
 ## Limitations
 
 - Reading accuracy is narrower than agent success. A format can pass here and still change how an
   agent plans.
 - Results hold for the model, tokenizer and traces you used. Model answers vary between runs, so read
   the interval and not only the difference.
-- Accuracy in the gate compares two separate runs without an interval, so a result near the margin can
-  go either way.
-- Input tokens only. Latency, prompt caching and output tokens are not measured.
-- Plain-text output is counted but cannot be compared across formats. That includes MCP tools that
-  return a list as one text block per item, which is what the Python SDK does with a returned `list`.
+- The gate compares two separate runs, so its interval is wide. A result near the margin can go either
+  way.
+- Advice is based on input tokens and accuracy. Speed, cached and output tokens are shown, but do not
+  change it.
+- Plain-text output is counted but cannot be compared across formats.
 - CSV cannot represent an empty list, so a tool that sometimes returns one is never advised to use it.
 - Formats are tested as model input only. A
   [2026 study](https://arxiv.org/abs/2605.29676) reports that asking models to write TOON collapses
@@ -252,11 +328,8 @@ be noisy.
 
 Not in this version, in no particular order:
 
-- Treating JSON Lines output as structured data
-- An interval for accuracy changes in the gate
-- Latency and prompt-cache effects
-- An async Python API
-- A proxy that records live traffic
+- Recording live traffic of MCP servers reached by URL
+- Intervals for speed differences
 
 ## Contributing
 

@@ -82,11 +82,22 @@ Checks: `ruff check`, `ruff format --check`, `mypy --strict src`, `pytest`.
   comparison and record finding, which formats, projection and questions share.
 - There is a provider registry as asked, but no `--provider` option, because there is one real provider.
 
-**Known gap**
+## Added after 0.1.0
 
-- Output that is JSON Lines counts as plain text, as the prompt's parsing rule says. MCP tools built
-  with the Python SDK produce it when they return a list. `record` warns about it, and it is first on
-  the roadmap.
+- **JSON Lines** needs two or more objects, each starting on a new line. Lines of bare values are more
+  likely to be plain text. This departs from the prompt's parsing rule, because MCP tools built with
+  the Python SDK send lists this way.
+- **A switch needs a model that can read the baseline.** Below 80% correct with compact JSON the
+  advice is `unverified`. The 80% is a judgement, not a measured threshold.
+- **The gate's pass rule did not change** when the interval was added. Failing only on proven drops
+  could let a real drop through when there are few questions.
+- **The gate's interval is unpaired.** A changed tool returns different data, so the two runs can have
+  different questions.
+- **Speed and caching do not affect the advice.** They depend on load and on the provider, and caching
+  makes every format cheaper alike.
+- **The proxy** forwards bytes before it looks at replies, and ignores what it cannot read, so a
+  recording problem cannot disturb the session. It covers stdio servers only.
+- **`aio` runs providers in threads**, so there is one implementation of retries.
 
 ## Verified after the build
 
@@ -96,7 +107,13 @@ Checks: `ruff check`, `ruff format --check`, `mypy --strict src`, `pytest`.
 - Publishing to PyPI: 0.1.0 was uploaded by the release workflow, then installed from PyPI into a
   clean environment on Windows, where `demo`, `measure` and `record` ran.
 
+- `proxy` with a real MCP client and server: 53 read-only calls to the archived reference GitHub
+  server, on public repositories.
+
 ## Not verified
+
+- Reading accuracy on real tool output. The real traces were only measured.
+- Speed and cached tokens from a real provider. They were tested against a scripted server.
 
 - A complete run against any other provider. The one attempt with Gemini ended in HTTP 503 because
   the model was overloaded.

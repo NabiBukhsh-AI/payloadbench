@@ -65,10 +65,35 @@ class Accuracy(Model):
     losses: int
     """Questions the baseline got right and the variant got wrong."""
     enough_data: bool
+    by_call: list[tuple[int, int]] = Field(default_factory=list)
+    """Correct answers and questions of each call. Empty in reports written before 0.2."""
 
     @property
     def rate(self) -> float:
         return self.correct / self.questions
+
+
+class Reply(Model):
+    """A model's answer and what the provider said it took. ``None`` means not reported."""
+
+    text: str
+    seconds: float | None = None
+    """Time of the request that succeeded, without retries or the waits between them."""
+    input_tokens: int | None = None
+    cached_tokens: int | None = None
+    """The part of ``input_tokens`` the provider read from its prompt cache."""
+    output_tokens: int | None = None
+
+
+class Usage(Model):
+    """Speed and tokens per request for one variant, as the provider reported them."""
+
+    requests: int
+    median_seconds: float
+    p95_seconds: float
+    input_tokens: float | None
+    cached_tokens: float | None
+    output_tokens: float | None
 
 
 class VariantReport(Model):
@@ -81,6 +106,7 @@ class VariantReport(Model):
     not_applicable: str | None = None
     note: str = ""
     accuracy: Accuracy | None = None
+    usage: Usage | None = None
 
 
 class Recommendation(Model):
@@ -119,6 +145,17 @@ class Overall(Model):
     variants: list[OverallVariant]
 
 
+class AccuracyChange(Model):
+    """Accuracy of the recorded output in two separate runs, as fractions."""
+
+    before: float
+    after: float
+    difference: float
+    low: float | None = None
+    high: float | None = None
+    """The 95% interval, or ``None`` if a report predates it."""
+
+
 class ToolGate(Model):
     """One tool compared with its saved baseline. Sizes are mean tokens per recorded call."""
 
@@ -127,6 +164,7 @@ class ToolGate(Model):
     before: float | None
     after: float | None
     change: float | None
+    accuracy: AccuracyChange | None = None
     failures: list[str] = Field(default_factory=list)
     notes: list[str] = Field(default_factory=list)
 

@@ -5,7 +5,16 @@ from __future__ import annotations
 from payloadbench.config import Config
 from payloadbench.errors import ReportError
 from payloadbench.measure import change
-from payloadbench.models import CURRENT, Accuracy, GateResult, Report, ToolGate, ToolReport
+from payloadbench.models import (
+    CURRENT,
+    Accuracy,
+    AccuracyChange,
+    GateResult,
+    Report,
+    ToolGate,
+    ToolReport,
+)
+from payloadbench.stats import compare_runs
 
 _ROUNDING = 1e-9
 
@@ -58,8 +67,9 @@ def _check(
     budget = config.tools[name].max_tokens_per_call if name in config.tools else None
     if budget is not None and new > budget:
         failures.append(f"over the budget of {budget:,g} tokens per call")
+    accuracy = None
     if before and compare_accuracy:
-        failure, note = _check_accuracy(before, after, config.accuracy_margin)
+        accuracy, failure, note = _check_accuracy(before, after, config.accuracy_margin)
         failures += [failure] if failure else []
         notes += [note] if note else []
     return ToolGate(
@@ -68,25 +78,42 @@ def _check(
         before=old,
         after=new,
         change=change(new, old) if old else None,
+        accuracy=accuracy,
         failures=failures,
         notes=notes,
     )
 
 
-def _check_accuracy(before: ToolReport, after: ToolReport, margin: float) -> tuple[str, str]:
-    """Return a failure and a note, either of which may be empty."""
+def _check_accuracy(
+    before: ToolReport, after: ToolReport, margin: float
+) -> tuple[AccuracyChange | None, str, str]:
+    """Return the change, a failure and a note. Either text may be empty."""
     old, new = _accuracy(before), _accuracy(after)
     if old is None or new is None:
-        return "", ""
+        return None, "", ""
+    low = high = None
+    if old.by_call and new.by_call:
+        low, high = compare_runs(old.by_call, new.by_call, seed=0)
+    result = AccuracyChange(
+        before=old.rate, after=new.rate, difference=new.rate - old.rate, low=low, high=high
+    )
     summary = (
         f"reading accuracy went from {old.rate:.1%} ({old.correct}/{old.questions}) "
         f"to {new.rate:.1%} ({new.correct}/{new.questions})"
     )
+    if low is not None and high is not None:
+        summary += (
+            f", a change of {result.difference * 100:+.1f} points "
+            f"(95% interval {low * 100:+.1f} to {high * 100:+.1f})"
+        )
     if not (old.enough_data and new.enough_data):
-        return "", f"{summary}, which is not enough data to judge"
+        return result, "", f"{summary}, which is not enough data to judge"
     if old.rate - new.rate > margin + _ROUNDING:
-        return f"{summary}, beyond the {margin * 100:g}-point margin", ""
-    return "", summary
+        # The rule stays the same with or without an interval, so that old baselines still work.
+        chance = ". The interval includes no change, so this can be chance"
+        doubt = chance if high is not None and high >= 0 else ""
+        return result, f"{summary}, beyond the {margin * 100:g}-point margin{doubt}", ""
+    return result, "", summary
 
 
 def _accuracy(tool: ToolReport) -> Accuracy | None:

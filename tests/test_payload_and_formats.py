@@ -104,6 +104,10 @@ def test_a_format_that_loses_data_is_not_applicable() -> None:
         encode_checked(Lossy(), [2])
 
 
+def _nested(depth: int) -> Any:
+    return {"a": _nested(depth - 1)} if depth else 1
+
+
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
@@ -119,6 +123,17 @@ def test_a_format_that_loses_data_is_not_applicable() -> None:
         ("[1e999]", (False, None)),
         ('{"a":1,"a":2}', (False, None)),
         ("[" * 101 + "]" * 101, (False, None)),
+        ('{"a":1}\n{"a":2}\n', (True, [{"a": 1}, {"a": 2}])),
+        ('{\n "a": 1\n}\r\n\r\n{\n "a": 2\n}', (True, [{"a": 1}, {"a": 2}])),
+        ('{"a":1}{"a":2}', (False, None)),
+        ('{"a":1} {"a":2}', (False, None)),
+        ('{"a":1}\n[2]', (False, None)),
+        ("1\n2\n3", (False, None)),
+        ('{"a":1}\nDone', (False, None)),
+        ('{"a":1}\n{"a":NaN}', (False, None)),
+        ('{"a":1}\n' + '{"a":' * 100_000, (False, None)),
+        ('{"a":' * 99 + "1" + "}" * 99 + '\n{"b":1}', (True, [_nested(99), {"b": 1}])),
+        ('{"a":' * 100 + "1" + "}" * 100 + '\n{"b":1}', (False, None)),
         ("[" * 100_000, (False, None)),
     ],
     ids=lambda value: repr(value)[:40],

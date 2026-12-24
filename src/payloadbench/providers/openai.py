@@ -12,6 +12,7 @@ from typing import Any
 import httpx
 
 from payloadbench.errors import ProviderError
+from payloadbench.models import Reply
 
 DEFAULT_BASE_URL = "https://api.openai.com/v1"
 MAX_RETRIES = 4
@@ -47,10 +48,11 @@ class OpenAICompatibleProvider:
         )
         self.identity: Mapping[str, Any] = {"url": self._url, **self._body}
 
-    def complete(self, prompt: str) -> str:
+    def complete(self, prompt: str) -> Reply:
         body = {**self._body, "messages": [{"role": "user", "content": prompt}]}
         for attempt in range(MAX_RETRIES + 1):
             wait = 2.0**attempt * random.uniform(0.5, 1)
+            started = time.perf_counter()
             try:
                 response = self._client.post(self._url, json=body)
             except (httpx.InvalidURL, httpx.UnsupportedProtocol) as exc:
@@ -59,7 +61,7 @@ class OpenAICompatibleProvider:
                 problem = f"{type(exc).__name__}: {exc}"
             else:
                 if response.is_success:
-                    return _reply(response)
+                    return _reply(response, time.perf_counter() - started)
                 problem = f"HTTP {response.status_code}: {response.text[:300]}"
                 if response.status_code != 429 and response.status_code < 500:
                     break
@@ -78,12 +80,26 @@ class OpenAICompatibleProvider:
         return message.replace(self._key, "[API key]") if self._key else message
 
 
-def _reply(response: httpx.Response) -> str:
+def _reply(response: httpx.Response, seconds: float) -> Reply:
     try:
-        content = response.json()["choices"][0]["message"]["content"]
+        data = response.json()
+        content = data["choices"][0]["message"]["content"]
     except (ValueError, LookupError, TypeError) as exc:
         raise ProviderError("the server's reply is not a chat completion") from exc
-    return content if isinstance(content, str) else ""  # refusals have no content
+    return Reply(
+        text=content if isinstance(content, str) else "",  # refusals have no content
+        seconds=seconds,
+        input_tokens=_count(data, "usage", "prompt_tokens"),
+        cached_tokens=_count(data, "usage", "prompt_tokens_details", "cached_tokens"),
+        output_tokens=_count(data, "usage", "completion_tokens"),
+    )
+
+
+def _count(data: Any, *path: str) -> int | None:
+    """A token count, or ``None``: servers may leave out any part of ``usage``."""
+    for key in path:
+        data = data.get(key) if isinstance(data, dict) else None
+    return data if isinstance(data, int) else None
 
 
 def _retry_after(response: httpx.Response) -> float | None:

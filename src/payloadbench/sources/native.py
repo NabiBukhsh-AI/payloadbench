@@ -16,6 +16,11 @@ def output_text(value: Json) -> str:
     return value if isinstance(value, str) else dumps(value)
 
 
+def to_line(call: ToolCall) -> str:
+    """One line of a trace file."""
+    return dumps(call.model_dump(exclude_defaults=True)) + "\n"
+
+
 class NativeSource:
     name = "native"
 

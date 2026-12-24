@@ -23,21 +23,24 @@ from payloadbench.evaluate import (
     ask,
     check_budget,
     plan,
+    split_cached,
     unique_prompts,
 )
 from payloadbench.formats import load_formats
 from payloadbench.gate import compare_with_baseline
 from payloadbench.measure import measure as measure_calls
 from payloadbench.models import EvaluationInfo, Report, ToolCall
-from payloadbench.payload import dumps, parse_output
+from payloadbench.payload import parse_output
 from payloadbench.providers import PROVIDERS
 from payloadbench.providers.openai import DEFAULT_BASE_URL
+from payloadbench.proxy import proxy as run_proxy
 from payloadbench.recommend import apply_recommendations
 from payloadbench.record import parse_call
 from payloadbench.record import record as record_calls
 from payloadbench.report import GATE_RENDERERS, RENDERERS, is_report, load_report
 from payloadbench.report.text import count
 from payloadbench.sources import load_traces
+from payloadbench.sources.native import to_line
 from payloadbench.tokenizers import load_tokenizer
 
 EXIT_GATE_FAILED = 1
@@ -87,8 +90,7 @@ def _write(text: str, out: Path | None) -> None:
 
 
 def _write_calls(calls: list[ToolCall], out: Path) -> None:
-    lines = (dumps(call.model_dump(exclude_defaults=True)) + "\n" for call in calls)
-    out.write_text("".join(lines), encoding="utf-8", newline="\n")
+    out.write_text("".join(map(to_line, calls)), encoding="utf-8", newline="\n")
 
 
 def _settings(config: Path | None, tokenizer: str | None) -> Config:
@@ -229,7 +231,7 @@ def evaluate(
     )
     prompts = unique_prompts(items)
     cache = ReplyCache(cache_dir)
-    pending = [prompt for prompt in prompts if cache.get(provider, prompt) is None]
+    _, pending = split_cached(prompts, provider, cache)
     tokens = sum(map(counter.count, pending))
     estimate = f"about {tokens:,} input tokens, counted with {counter.name}"
     _note(f"{len(pending):,} requests to {model} at {base_url} ({estimate})")
@@ -312,11 +314,22 @@ def record(
     _note(f"Wrote {count(len(calls), 'tool call')} to {out}. They may contain private data")
     text = sorted({call.tool for call in calls if not parse_output(call.output)[0]})
     if text:
-        _note(
-            f"Not JSON or TOON, so only their size can be tracked: {', '.join(text)}. "
-            "Some servers send a list as one text block per item. Returning one JSON string fixes "
-            "that"
-        )
+        _note(f"Not JSON, JSON Lines or TOON, so only their size can be tracked: {', '.join(text)}")
+
+
+@app.command()
+def proxy(
+    command: Annotated[
+        list[str], typer.Argument(help="Command that starts the MCP server, after --.")
+    ],
+    out: Annotated[Path, typer.Option("--out", help="Trace file to append to.")],
+) -> None:
+    """Record live tool outputs. Put this in front of a stdio MCP server in your client's config."""
+    code, recorded = run_proxy(
+        command, out, client_input=sys.stdin.fileno(), client_output=sys.stdout.buffer
+    )
+    _note(f"Added {count(recorded, 'tool call')} to {out}. They may contain private data")
+    raise typer.Exit(code)
 
 
 def main() -> NoReturn:

@@ -62,8 +62,13 @@ def token_stats(counts: Sequence[int]) -> TokenStats:
         total=sum(ordered),
         mean=statistics.fmean(ordered),
         median=statistics.median(ordered),
-        p95=ordered[math.ceil(0.95 * len(ordered)) - 1],  # nearest rank
+        p95=ordered[nearest_rank(0.95, len(ordered))],
     )
+
+
+def nearest_rank(quantile: float, count: int) -> int:
+    """The index of a quantile in ``count`` sorted values."""
+    return math.ceil(quantile * count) - 1
 
 
 def change(tokens: float, baseline: float) -> float:

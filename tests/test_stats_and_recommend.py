@@ -125,6 +125,23 @@ def test_keep_when_the_cheaper_format_reads_badly() -> None:
     assert decide(tool(variant("toon", 600, accuracy(-0.20))), accuracy_margin=0.3)[0] == "switch"
 
 
+def test_no_switch_when_the_model_misreads_json_too() -> None:
+    def with_baseline(correct: int, low: float, losses: int = 0) -> ToolReport:
+        subject = tool(variant("toon", 600, accuracy(low, losses=losses)))
+        base = accuracy(-0.05).model_copy(update={"correct": correct})
+        variants = [
+            v.model_copy(update={"accuracy": base}) if v.name == "json" else v
+            for v in subject.variants
+        ]
+        return subject.model_copy(update={"variants": variants})
+
+    assert decide(with_baseline(48, -0.05))[0] == "switch"
+    status, name, reason = decide(with_baseline(47, -0.05))
+    assert (status, name) == ("unverified", "toon")
+    assert "the model answered only 78.3% of the questions correctly even with compact" in reason
+    assert decide(with_baseline(47, -0.30, losses=9))[0] == "keep"  # worse is still worse
+
+
 def test_keep_when_nothing_is_cheaper() -> None:
     small = variant("toon", 960, accuracy(0.0))
     assert decide(tool(small))[:2] == ("keep", "json")
