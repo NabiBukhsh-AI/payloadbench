@@ -88,8 +88,14 @@ Checks: `ruff check`, `ruff format --check`, `mypy --strict src`, `pytest`.
   with the Python SDK produce it when they return a list. `record` warns about it, and it is first on
   the roadmap.
 
+## Verified after the build
+
+- `evaluate` against a real model: 360 requests to `claude-haiku-5-5` through Anthropic's
+  OpenAI-compatible endpoint, on the synthetic demo traces.
+- CI on GitHub: Linux, Windows and macOS with Python 3.11 to 3.14.
+
 ## Not verified
 
-- Real model calls. No API key or local model was available. The HTTP client was exercised against a
-  scripted local server, including 429 responses and resuming from the cache.
-- CI on GitHub, publishing to PyPI, and running on macOS and Linux.
+- A complete run against any other provider. The one attempt with Gemini ended in HTTP 503 because
+  the model was overloaded.
+- Publishing to PyPI.
